@@ -202,17 +202,18 @@ namespace RazorEngine.Roslyn.CSharp
             var assemblyName = GetAssemblyName(context);
 
             (new PermissionSet(PermissionState.Unrestricted)).Assert();
-            var tempDir = GetTemporaryDirectory();
-
-            var sourceCodeFile = Path.Combine(tempDir, String.Format("{0}.{1}", assemblyName, SourceFileExtension));
-            File.WriteAllText(sourceCodeFile, sourceCode);
 
             var references = GetAllReferences(context);
+
+            // The compilation runs fully in memory: no temporary source, assembly or PDB
+            // files are written to disk. The path below is synthetic and only used to
+            // anchor compiler diagnostics (line spans) inside error messages.
+            var sourceCodePath = String.Format("{0}.{1}", assemblyName, SourceFileExtension);
 
             var compilation =
                 GetEmptyCompilation(assemblyName)
                 .AddSyntaxTrees(
-                    GetSyntaxTree(sourceCode, sourceCodeFile))
+                    GetSyntaxTree(sourceCode, sourceCodePath))
                 .AddReferences(GetMetadataReferences(references));
 
             compilation =
@@ -221,26 +222,22 @@ namespace RazorEngine.Roslyn.CSharp
                     CreateOptions(context)
                     .WithOutputKind(OutputKind.DynamicallyLinkedLibrary)
                     .WithPlatform(Platform.AnyCpu)
-                    .WithSourceReferenceResolver(new RazorEngineSourceReferenceResolver(sourceCodeFile)));
+                    .WithSourceReferenceResolver(new RazorEngineSourceReferenceResolver(sourceCodePath)));
 
-            var assemblyFile = Path.Combine(tempDir, String.Format("{0}.dll", assemblyName));
+            // No temporary folder was created, so there is nothing to clean up.
+            var compilationData = new CompilationData(sourceCode, null);
 
-            var assemblyPdbFile = Path.Combine(tempDir, String.Format("{0}.pdb", assemblyName));
-            var compilationData = new CompilationData(sourceCode, tempDir);
-
-            using (var assemblyStream = File.Open(assemblyFile, FileMode.Create, FileAccess.ReadWrite))
-            using (var pdbStream = File.Open(assemblyPdbFile, FileMode.Create, FileAccess.ReadWrite))
+            using (var assemblyStream = new MemoryStream())
+            using (var pdbStream = new MemoryStream())
             {
-                var opts = new EmitOptions()
-                    .WithPdbFilePath(assemblyPdbFile);
-                var pdbStreamHelper = pdbStream;
+                var opts = new EmitOptions();
 
                 if (IsMono())
                 {
                     opts = opts.WithDebugInformationFormat(DebugInformationFormat.PortablePdb);
                 }
 
-                var result = compilation.Emit(assemblyStream, pdbStreamHelper, options: opts);
+                var result = compilation.Emit(assemblyStream, pdbStream, options: opts);
                 if (!result.Success)
                 {
                     var errors =
@@ -258,22 +255,13 @@ namespace RazorEngine.Roslyn.CSharp
 
                     throw new Templating.TemplateCompilationException(errors, compilationData, context.TemplateContent);
                 }
-            }
 
-            // load file and return loaded type.
-            Assembly assembly;
-            if (DisableTempFileLocking)
-            {
-                assembly = File.Exists(assemblyPdbFile)
-                    ? Assembly.Load(File.ReadAllBytes(assemblyFile), File.ReadAllBytes(assemblyPdbFile))
-                    : Assembly.Load(File.ReadAllBytes(assemblyFile));
+                // Load the freshly emitted assembly straight from memory, attaching the
+                // PDB so debugging and stack traces keep working.
+                var assembly = Assembly.Load(assemblyStream.ToArray(), pdbStream.ToArray());
+                var type = assembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
+                return Tuple.Create(type, compilationData);
             }
-            else
-            {
-                assembly = Assembly.LoadFrom(assemblyFile);
-            }
-            var type = assembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
-            return Tuple.Create(type, compilationData);
         }
 
         [SecurityCritical]

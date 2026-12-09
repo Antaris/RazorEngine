@@ -166,9 +166,9 @@ namespace Test.RazorEngine.Core.Roslyn
                 // Template
                 Assert.IsTrue(msg.Contains(template),
                     string.Format(errorMessage, "template"));
-                // Temp files
-                Assert.IsTrue(msg.Contains("Temporary files of the compilation can be found"),
-                    string.Format(errorMessage, "temp files"));
+                // The Roslyn backend compiles fully in memory: no temporary files exist.
+                Assert.IsFalse(msg.Contains("Temporary files of the compilation can be found"),
+                    string.Format(errorMessage, "temp files (unexpected for the in-memory Roslyn backend)"));
                 // C# source code
                 Assert.IsTrue(msg.Contains("namespace " + CompilerServiceBase.DynamicTemplateNamespace),
                     string.Format(errorMessage, "C# source"));
@@ -209,7 +209,9 @@ namespace Test.RazorEngine.Core.Roslyn
         }
 
         /// <summary>
-        /// Tests whether we can delete tempfiles when DisableTempFileLocking is true.
+        /// Tests that the Roslyn backend compiles fully in memory: with
+        /// DisableTempFileLocking enabled (or not) no temporary files are created
+        /// and CleaningUp is a safe no-op.
         /// </summary>
         [Test]
         public void Roslyn_TestDisableTempFileLocking()
@@ -230,10 +232,9 @@ namespace Test.RazorEngine.Core.Roslyn
             ICompiledTemplate compiledTemplate;
             Assert.IsTrue(cache.TryRetrieveTemplate(new NameOnlyTemplateKey("key", ResolveType.Global, null), null, out compiledTemplate));
             var data = compiledTemplate.CompilationData;
-            var folder = data.TmpFolder;
-            Assert.IsTrue(Directory.Exists(folder));
-            data.DeleteAll();
-            Assert.IsFalse(Directory.Exists(folder));
+            // The in-memory Roslyn compilation creates no temporary folder at all.
+            Assert.IsNull(data.TmpFolder, "Roslyn backend should not create a temporary folder");
+            data.DeleteAll(); // must be a safe no-op
         }
     }
 }
