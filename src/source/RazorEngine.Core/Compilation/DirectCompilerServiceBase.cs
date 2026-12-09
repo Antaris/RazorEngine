@@ -55,6 +55,17 @@
         /// </summary>
         public virtual CodeDomProvider CodeDomProvider { get { return _codeDomProvider; } }
 #endif
+        /// <summary>
+        /// True when the assembly is compiled fully in memory: no
+        /// temporary directory and no assembly file are created. This is
+        /// the case when Debug is off and DisableTempFileLocking is off.
+        /// DisableTempFileLocking keeps the file based behaviour, because
+        /// it is a file locking workaround that only applies to files.
+        /// </summary>
+        private bool UseInMemoryCompilation
+        {
+            get { return !Debug && !DisableTempFileLocking; }
+        }
         #endregion
 
         #region Methods
@@ -85,13 +96,19 @@
                 .ToArray();
             var haveMscorlib = fileAssemblies.Any(a => a.Contains("mscorlib.dll"));
 
+            // When UseInMemoryCompilation is true the assembly is compiled
+            // fully in memory: the CodeDom provider emits it to a
+            // transient file, loads it and deletes the file again, so
+            // nothing is left on disk (no temp directory, no .dll, no
+            // source file). Debug and DisableTempFileLocking keep the
+            // file based path, so the generated source stays available
+            // for the debugger and the temp files stay manageable.
             var @params = new CompilerParameters
             {
-                GenerateInMemory = false,
+                GenerateInMemory = UseInMemoryCompilation,
                 GenerateExecutable = false,
                 IncludeDebugInformation = Debug,
                 TreatWarningsAsErrors = false,
-                TempFiles = new TempFileCollection(GetTemporaryDirectory(), true),
                 CompilerOptions =
                     string.Format("/target:library /optimize /define:RAZORENGINE {0}",
                         haveMscorlib ? "/nostdlib" : "")
@@ -99,12 +116,15 @@
 
 
             @params.ReferencedAssemblies.AddRange(fileAssemblies);
-            var tempDir = @params.TempFiles.TempDir;
-            var assemblyName = Path.Combine(tempDir,
-                String.Format("{0}.dll", GetAssemblyName(context)));
-            @params.TempFiles.AddFile(assemblyName, true);
-            @params.OutputAssembly = assemblyName;
-            
+            if (!UseInMemoryCompilation)
+            {
+                var tempFiles = new TempFileCollection(GetTemporaryDirectory(), true);
+                @params.TempFiles = tempFiles;
+                var assemblyName = Path.Combine(tempFiles.TempDir,
+                    String.Format("{0}.dll", GetAssemblyName(context)));
+                tempFiles.AddFile(assemblyName, true);
+                @params.OutputAssembly = assemblyName;
+            }
             var results = _codeDomProvider.CompileAssemblyFromSource(@params, new [] { sourceCode });
             if (Debug)
             {
@@ -232,12 +252,14 @@
             var compileResult = result.Item1;
 
             CompilationData tmpDir;
-            if (compileResult.TempFiles != null)
+            if (!UseInMemoryCompilation && compileResult.TempFiles != null)
             {
                 tmpDir = new CompilationData(result.Item2, compileResult.TempFiles.TempDir);
             }
             else
             {
+                // In-memory compilation does not create a temporary
+                // folder, so there is nothing to clean up.
                 tmpDir = new CompilationData(result.Item2, null);
             }
 
@@ -256,23 +278,42 @@
                             error.IsWarning)),
                     tmpDir, context.TemplateContent);
             }
-            // Make sure we load the assembly from a file and not with
-            // Load(byte[]) (or it will be fully trusted!)
-            var assemblyPath = compileResult.PathToAssembly;
-            if (DisableTempFileLocking)
+            Assembly assembly;
+            if (compileResult.PathToAssembly == null)
             {
-                compileResult.CompiledAssembly = Assembly.Load(File.ReadAllBytes(assemblyPath));
+                // In-memory compilation: the CodeDom provider has already
+                // loaded the assembly (mono) or returns its bytes
+                // (.NET Framework). Loading from memory makes the assembly
+                // fully trusted - the same trade-off DisableTempFileLocking
+                // already makes when it loads the copied bytes.
+                var compiled = (object)compileResult.CompiledAssembly;
+                assembly = compiled as Assembly;
+                if (assembly == null)
+                {
+                    assembly = Assembly.Load((byte[])compiled);
+                }
             }
             else
             {
-                compileResult.CompiledAssembly = Assembly.LoadFile(assemblyPath);
+                // Make sure we load the assembly from a file and not with
+                // Load(byte[]) (or it will be fully trusted!)
+                var assemblyPath = compileResult.PathToAssembly;
+                if (DisableTempFileLocking)
+                {
+                    assembly = Assembly.Load(File.ReadAllBytes(assemblyPath));
+                }
+                else
+                {
+                    assembly = Assembly.LoadFile(assemblyPath);
+                }
             }
-            var type = compileResult.CompiledAssembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
+            compileResult.CompiledAssembly = assembly;
+            var type = assembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
             if (type == null)
             {
                 try
                 {
-                    compileResult.CompiledAssembly.GetTypes();
+                    assembly.GetTypes();
                 }
                 catch (Exception e)
                 {
