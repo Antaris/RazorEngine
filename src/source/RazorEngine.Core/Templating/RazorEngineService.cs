@@ -1,6 +1,7 @@
 ﻿using RazorEngine.Configuration;
 using RazorEngine.Text;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.Contracts;
 using System.Linq;
@@ -25,6 +26,14 @@ namespace RazorEngine.Templating
         private readonly ITemplateServiceConfiguration _config;
         //private readonly RazorEngineCore _core;
         private readonly RazorEngineCore _core_with_cache;
+
+        /// <summary>
+        /// Lock gates that serialize concurrent compilations of the same template key
+        /// so the template is compiled only once even when many threads miss the
+        /// cache at the same time (see https://github.com/Antaris/RazorEngine/issues/418).
+        /// </summary>
+        private readonly ConcurrentDictionary<string, object> _compilationGates =
+            new ConcurrentDictionary<string, object>();
 
         private bool disposed;
         #endregion
@@ -197,16 +206,31 @@ namespace RazorEngine.Templating
         {
             ICompiledTemplate template;
 
-            if (!_config.CachingProvider.TryRetrieveTemplate(key, modelType, out template))
+            if (_config.CachingProvider.TryRetrieveTemplate(key, modelType, out template))
             {
-                if (compileOnCacheMiss)
+                return template;
+            }
+
+            if (!compileOnCacheMiss)
+            {
+                throw new InvalidOperationException("No template exists with key '" + key.GetUniqueKeyString() + "'");
+            }
+
+            // Serialize concurrent compilations for the same key+modelType (issue #418):
+            // without this gate every thread that misses the cache at the same time
+            // compiles the template, producing duplicate assemblies and temp files.
+            var gateKey = key.GetUniqueKeyString() + "\u0001" + (modelType == null ? "null" : modelType.ToString());
+            var gate = _compilationGates.GetOrAdd(gateKey, k => new object());
+            lock (gate)
+            {
+                // Re-check the cache: another thread may have compiled the same
+                // key+modelType while we were waiting for the gate.
+                ICompiledTemplate cached;
+                if (_config.CachingProvider.TryRetrieveTemplate(key, modelType, out cached))
                 {
-                    template = CompileAndCacheInternal(key, modelType);
+                    return cached;
                 }
-                else
-                {
-                    throw new InvalidOperationException("No template exists with key '" + key.GetUniqueKeyString() + "'");
-                }
+                template = CompileAndCacheInternal(key, modelType);
             }
             return template;
         }
