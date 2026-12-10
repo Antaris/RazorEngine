@@ -17,6 +17,16 @@
     /// <summary>
     /// Provides template parsing and compilation in an isolated application domain.
     /// </summary>
+    /// <remarks>
+    /// <b>Security notice (see issue #585):</b> this isolation relies on Code Access Security
+    /// (CAS/AppDomain permission checks). CAS is deprecated by Microsoft and no longer enforced
+    /// on runtimes such as mono (by default) or .NET Core. On such runtimes
+    /// the static <c>Create</c> methods refuse to start (fail-closed) and throw an
+    /// <see cref="InvalidOperationException"/> instead of silently running your templates
+    /// with full trust under the isolation facade. Even where CAS is available this type
+    /// should not be considered a strong security boundary against a determined adversary;
+    /// to run untrusted templates safely, isolate them at the process level.
+    /// </remarks>
     public class IsolatedRazorEngineService : IRazorEngineService
     {
         /// <summary>
@@ -130,10 +140,27 @@
         /// </summary>
         /// <param name="configCreator">The instance to provide the configuration in the new <see cref="AppDomain"/>.</param>
         /// <param name="appDomainFactory">The application domain factory.</param>
+        /// <exception cref="InvalidOperationException">
+        /// The runtime does not enforce Code Access Security, so no sandbox would be in place
+        /// and the templates would run with full trust (fail-closed, see issue #585).
+        /// </exception>
         [SecurityCritical]
         internal IsolatedRazorEngineService(IConfigCreator configCreator, IAppDomainFactory appDomainFactory)
         {
             _appDomain = CreateAppDomain(appDomainFactory ?? new DefaultAppDomainFactory());
+
+            if (!IsSandboxEnforced)
+            {
+                AppDomain.Unload(_appDomain);
+                _appDomain = null;
+                throw new InvalidOperationException(
+                    "IsolatedRazorEngineService requires a security-enforcing SecurityManager (Code Access Security) to sandbox template execution. "
+                    + "This runtime does not enforce AppDomain permissions, so the templates would run with full trust under the isolation facade. "
+                    + "RazorEngine refuses to do that (fail-closed, see issue #585). "
+                    + "If your templates are trusted, use RazorEngineService instead; if they are untrusted, run the rendering in a truly isolated process. "
+                    + "Note that Code Access Security is deprecated, so this type should not be considered a strong security boundary even where it is available.");
+            }
+
             var config = configCreator ?? new DefaultConfigCreator();
             
             ObjectHandle handle = 
@@ -209,6 +236,12 @@
         /// <summary>
         /// Creates a new <see cref="IRazorEngineService"/> instance which executes the templates in a new <see cref="AppDomain"/>.
         /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// The runtime does not enforce Code Access Security, so no sandbox would be in place
+        /// and the templates would run with full trust (fail-closed, see issue #585); or
+        /// <paramref name="configCreator"/> produces a configuration with
+        /// <see cref="ITemplateServiceConfiguration.DisableTempFileLocking"/> enabled.
+        /// </exception>
         /// <returns></returns>
         [SecurityCritical]
         public static IRazorEngineService Create(IConfigCreator configCreator, IAppDomainFactory appDomainFactory)
@@ -226,6 +259,43 @@
         #endregion
         
         #region Methods
+
+        /// <summary>
+        /// Checks whether the runtime enforces Code Access Security, i.e. whether a
+        /// <see cref="AppDomain"/> with restricted permissions actually sandboxes the code it hosts.
+        /// </summary>
+        /// <remarks>
+        /// .NET Framework exposes the static property <c>SecurityManager.IsSecurityEnabled</c>,
+        /// while mono exposes the (obsolete) <c>SecurityManager.SecurityEnabled</c>.
+        /// Both are read through reflection so this check compiles and behaves consistently
+        /// on both runtimes. See issue #585.
+        /// </remarks>
+        private static bool IsSandboxEnforced
+        {
+            get
+            {
+                Type securityManagerType = Type.GetType("System.Security.SecurityManager, mscorlib");
+                if (securityManagerType == null)
+                    return false;
+
+                var property = securityManagerType.GetProperty("IsSecurityEnabled")
+                             ?? securityManagerType.GetProperty("SecurityEnabled");
+                if (property == null || !property.CanRead)
+                    return false;
+
+                object value;
+                try
+                {
+                    value = property.GetValue(null, null);
+                }
+                catch (Exception)
+                {
+                    return false;
+                }
+
+                return value is bool && (bool)value;
+            }
+        }
 
         /// <summary>
         /// Creates an application domain.

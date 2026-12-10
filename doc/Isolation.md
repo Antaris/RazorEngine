@@ -7,6 +7,18 @@ This will immediately switch the compilation and execution to another AppDomain.
 However this new AppDomain still has no permission restrictions so what you want to do is provide either your own IAppDomainFactory 
 or use the Func<AppDomain> overloads of `IsolatedRazorEngineService.Create`:
 
+## Requirements and limitations
+
+- This API depends on **Code Access Security (CAS)**, which is only enforced by classic .NET Framework.
+  On .NET Core/.NET 5+ and on Mono, AppDomain permission sets are **not enforced**, so a sandbox cannot be
+  created at all. Since version 4.x, `IsolatedRazorEngineService.Create` therefore **fails closed**: it throws
+  `InvalidOperationException` on runtimes that do not enforce CAS, instead of silently running your templates
+  with full trust (see issue #585).
+- Code Access Security is **deprecated** by Microsoft (and never existed on .NET Core), so this isolation API is
+  a legacy feature: it is **not a strong security boundary**, even where it is available.
+- If you must render untrusted templates on a modern runtime, isolate the rendering in a separate process
+  (or use a dedicated sandboxing solution) and pass the result back to your application.
+
 ```csharp
 public static AppDomain SandboxCreator()
 {

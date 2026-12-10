@@ -341,6 +341,8 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         [Test]
         public void IsolatedRazorEngineService_CanParseSimpleTemplate_WithNoModel()
         {
+            CheckMono();
+
             using (var service = IsolatedRazorEngineService.Create())
             {
                 const string template = "<h1>Hello World</h1>";
@@ -451,6 +453,8 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         [Test]
         public void IsolatedRazorEngineService_CanParseSimpleTemplate_WithComplexSerializableModel()
         {
+            CheckMono();
+
             using (var service = IsolatedRazorEngineService.Create())
             {
                 const string template = "<h1>Hello @Model.Forename</h1>";
@@ -469,6 +473,8 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         [Test]
         public void IsolatedRazorEngineService_CannotParseSimpleTemplate_WithComplexNonSerializableModel()
         {
+            CheckMono();
+
             using (var service = IsolatedRazorEngineService.Create())
             {
                 const string template = "<h1>Animal Type: @Model.Type</h1>";
@@ -487,6 +493,8 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         [Test]
         public void IsolatedRazorEngineService_ParseSimpleTemplate_WithAnonymousModel()
         {
+            CheckMono();
+
             using (var service = IsolatedRazorEngineService.Create())
             {
                 const string template = "<h1>Animal Type: @Model.Type</h1>";
@@ -528,6 +536,8 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         [Test]
         public void IsolatedRazorEngineService_ParseSimpleTemplate_WithExpandoModel()
         {
+            CheckMono();
+
             using (var service = IsolatedRazorEngineService.Create())
             {
                 const string template = "<h1>Animal Type: @Model.Type</h1>";
@@ -552,6 +562,8 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         [Test]
         public void IsolatedRazorEngineService_CannotParseSimpleTemplate_WithDynamicModel()
         {
+            CheckMono();
+
             using (var service = IsolatedRazorEngineService.Create())
             {
                 const string template = "<h1>Animal Type: @Model.Type</h1>";
@@ -716,6 +728,44 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
 
                 Assert.That(result == expected, "Result does not match expected: " + result);
             }
+        }
+
+        /// <summary>
+        /// Tests that <see cref="IsolatedRazorEngineService.Create"/> fails closed on runtimes
+        /// that do not enforce Code Access Security (e.g. mono, .NET Core): it must throw an
+        /// exception instead of silently running templates with full trust under the
+        /// isolation facade. See issue #585.
+        /// </summary>
+        /// <remarks>
+        /// Unlike the other tests in this fixture, this one deliberately does NOT call
+        /// CheckMono(): it must run on the platforms where the sandbox is unavailable,
+        /// which is exactly the fail-closed scenario it verifies.
+        /// </remarks>
+        [Test]
+        public void IsolatedRazorEngineService_Create_FailsClosedWhenSandboxUnavailable()
+        {
+            // Detect the same way the product code does: .NET Framework exposes
+            // IsSecurityEnabled, mono exposes the (obsolete) SecurityEnabled.
+            // Reflection keeps this compilable on both runtimes.
+            bool sandboxEnforced = false;
+            Type securityManagerType = Type.GetType("System.Security.SecurityManager, mscorlib");
+            if (securityManagerType != null)
+            {
+                var property = securityManagerType.GetProperty("IsSecurityEnabled")
+                                 ?? securityManagerType.GetProperty("SecurityEnabled");
+                if (property != null && property.CanRead)
+                {
+                    object value = property.GetValue(null, null);
+                    sandboxEnforced = value is bool && (bool)value;
+                }
+            }
+
+            if (sandboxEnforced)
+                Assert.Ignore("A security-enforcing SecurityManager is available on this runtime; the fail-closed path is not applicable.");
+
+            Exception ex = Assert.Throws<InvalidOperationException>(() => IsolatedRazorEngineService.Create());
+            StringAssert.Contains("full trust", ex.Message,
+                "The exception must explain that templates would run with full trust: " + ex.Message);
         }
 
     }
