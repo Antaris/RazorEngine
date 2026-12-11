@@ -13,12 +13,10 @@ namespace RazorEngine.Templating
     internal class DynamicWrapperService : IRazorEngineService
     {
         private readonly IRazorEngineService _origin;
-        private readonly bool _mustSerialize;
         private readonly bool _allowMissingPropertiesOnDynamic;
-        public DynamicWrapperService(IRazorEngineService origin, bool mustSerialize, bool allowMissingPropertiesOnDynamic)
+        public DynamicWrapperService(IRazorEngineService origin, bool allowMissingPropertiesOnDynamic)
         {
             _origin = origin;
-            _mustSerialize = mustSerialize;
             _allowMissingPropertiesOnDynamic = allowMissingPropertiesOnDynamic;
         }
 

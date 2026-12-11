@@ -85,13 +85,14 @@
                 .ToArray();
             var haveMscorlib = fileAssemblies.Any(a => a.Contains("mscorlib.dll"));
 
+            // Files exist only for Debug, so source and PDBs stay where a debugger can find them.
+            bool inMemory = UseInMemoryCompilation;
             var @params = new CompilerParameters
             {
-                GenerateInMemory = false,
+                GenerateInMemory = inMemory,
                 GenerateExecutable = false,
                 IncludeDebugInformation = Debug,
                 TreatWarningsAsErrors = false,
-                TempFiles = new TempFileCollection(GetTemporaryDirectory(), true),
                 CompilerOptions =
                     string.Format("/target:library /optimize /define:RAZORENGINE {0}",
                         haveMscorlib ? "/nostdlib" : "")
@@ -99,11 +100,14 @@
 
 
             @params.ReferencedAssemblies.AddRange(fileAssemblies);
-            var tempDir = @params.TempFiles.TempDir;
-            var assemblyName = Path.Combine(tempDir,
-                String.Format("{0}.dll", GetAssemblyName(context)));
-            @params.TempFiles.AddFile(assemblyName, true);
-            @params.OutputAssembly = assemblyName;
+            if (!inMemory)
+            {
+                @params.TempFiles = new TempFileCollection(GetTemporaryDirectory(), true);
+                var assemblyName = Path.Combine(@params.TempFiles.TempDir,
+                    String.Format("{0}.dll", GetAssemblyName(context)));
+                @params.TempFiles.AddFile(assemblyName, true);
+                @params.OutputAssembly = assemblyName;
+            }
             
             var results = _codeDomProvider.CompileAssemblyFromSource(@params, new [] { sourceCode });
             if (Debug)
@@ -232,7 +236,7 @@
             var compileResult = result.Item1;
 
             CompilationData tmpDir;
-            if (compileResult.TempFiles != null)
+            if (!UseInMemoryCompilation && compileResult.TempFiles != null)
             {
                 tmpDir = new CompilationData(result.Item2, compileResult.TempFiles.TempDir);
             }
@@ -256,16 +260,20 @@
                             error.IsWarning)),
                     tmpDir, context.TemplateContent);
             }
-            // Make sure we load the assembly from a file and not with
-            // Load(byte[]) (or it will be fully trusted!)
-            var assemblyPath = compileResult.PathToAssembly;
-            if (DisableTempFileLocking)
+            if (UseInMemoryCompilation)
             {
-                compileResult.CompiledAssembly = Assembly.Load(File.ReadAllBytes(assemblyPath));
+                if (compileResult.CompiledAssembly == null)
+                    throw new TemplateLoadingException("In-memory CodeDom compilation did not produce an assembly.");
             }
             else
             {
-                compileResult.CompiledAssembly = Assembly.LoadFile(assemblyPath);
+                // Debug keeps the assembly on disk. DisableTempFileLocking loads the bytes so the
+                // file is not locked; RazorEngineService rejects that combination with Debug.
+                var assemblyPath = compileResult.PathToAssembly;
+                if (DisableTempFileLocking)
+                    compileResult.CompiledAssembly = Assembly.Load(File.ReadAllBytes(assemblyPath));
+                else
+                    compileResult.CompiledAssembly = Assembly.LoadFile(assemblyPath);
             }
             var type = compileResult.CompiledAssembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
             if (type == null)

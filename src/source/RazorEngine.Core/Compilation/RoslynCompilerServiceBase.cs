@@ -202,10 +202,15 @@ namespace RazorEngine.Roslyn.CSharp
             var assemblyName = GetAssemblyName(context);
 
             (new PermissionSet(PermissionState.Unrestricted)).Assert();
-            var tempDir = GetTemporaryDirectory();
 
-            var sourceCodeFile = Path.Combine(tempDir, String.Format("{0}.{1}", assemblyName, SourceFileExtension));
-            File.WriteAllText(sourceCodeFile, sourceCode);
+            // Files exist only for Debug, so source and PDBs stay where a debugger can find them.
+            bool inMemory = UseInMemoryCompilation;
+            string tempDir = inMemory ? null : GetTemporaryDirectory();
+            var sourceCodeFile = inMemory
+                ? String.Format("{0}.{1}", assemblyName, SourceFileExtension)
+                : Path.Combine(tempDir, String.Format("{0}.{1}", assemblyName, SourceFileExtension));
+            if (!inMemory)
+                File.WriteAllText(sourceCodeFile, sourceCode);
 
             var references = GetAllReferences(context);
 
@@ -223,24 +228,33 @@ namespace RazorEngine.Roslyn.CSharp
                     .WithPlatform(Platform.AnyCpu)
                     .WithSourceReferenceResolver(new RazorEngineSourceReferenceResolver(sourceCodeFile)));
 
-            var assemblyFile = Path.Combine(tempDir, String.Format("{0}.dll", assemblyName));
-
-            var assemblyPdbFile = Path.Combine(tempDir, String.Format("{0}.pdb", assemblyName));
+            string assemblyFile = null;
+            string assemblyPdbFile = null;
             var compilationData = new CompilationData(sourceCode, tempDir);
-
-            using (var assemblyStream = File.Open(assemblyFile, FileMode.Create, FileAccess.ReadWrite))
-            using (var pdbStream = File.Open(assemblyPdbFile, FileMode.Create, FileAccess.ReadWrite))
+            Stream assemblyStream = null;
+            Stream pdbStream = null;
+            try
             {
-                var opts = new EmitOptions()
-                    .WithPdbFilePath(assemblyPdbFile);
-                var pdbStreamHelper = pdbStream;
-
-                if (IsMono())
+                EmitOptions opts;
+                if (inMemory)
                 {
-                    opts = opts.WithDebugInformationFormat(DebugInformationFormat.PortablePdb);
+                    assemblyStream = new MemoryStream();
+                    pdbStream = new MemoryStream();
+                    opts = new EmitOptions();
+                }
+                else
+                {
+                    assemblyFile = Path.Combine(tempDir, String.Format("{0}.dll", assemblyName));
+                    assemblyPdbFile = Path.Combine(tempDir, String.Format("{0}.pdb", assemblyName));
+                    assemblyStream = File.Open(assemblyFile, FileMode.Create, FileAccess.ReadWrite);
+                    pdbStream = File.Open(assemblyPdbFile, FileMode.Create, FileAccess.ReadWrite);
+                    opts = new EmitOptions().WithPdbFilePath(assemblyPdbFile);
                 }
 
-                var result = compilation.Emit(assemblyStream, pdbStreamHelper, options: opts);
+                if (IsMono())
+                    opts = opts.WithDebugInformationFormat(DebugInformationFormat.PortablePdb);
+
+                var result = compilation.Emit(assemblyStream, pdbStream, options: opts);
                 if (!result.Success)
                 {
                     var errors =
@@ -258,22 +272,45 @@ namespace RazorEngine.Roslyn.CSharp
 
                     throw new Templating.TemplateCompilationException(errors, compilationData, context.TemplateContent);
                 }
-            }
 
-            // load file and return loaded type.
-            Assembly assembly;
-            if (DisableTempFileLocking)
-            {
-                assembly = File.Exists(assemblyPdbFile)
-                    ? Assembly.Load(File.ReadAllBytes(assemblyFile), File.ReadAllBytes(assemblyPdbFile))
-                    : Assembly.Load(File.ReadAllBytes(assemblyFile));
+                Assembly assembly;
+                if (inMemory)
+                {
+                    var rawAssembly = ((MemoryStream)assemblyStream).ToArray();
+                    var rawPdb = ((MemoryStream)pdbStream).ToArray();
+                    assembly = rawPdb.Length > 0
+                        ? Assembly.Load(rawAssembly, rawPdb)
+                        : Assembly.Load(rawAssembly);
+                }
+                else if (DisableTempFileLocking)
+                {
+                    assemblyStream.Dispose();
+                    pdbStream.Dispose();
+                    assemblyStream = null;
+                    pdbStream = null;
+                    assembly = File.Exists(assemblyPdbFile)
+                        ? Assembly.Load(File.ReadAllBytes(assemblyFile), File.ReadAllBytes(assemblyPdbFile))
+                        : Assembly.Load(File.ReadAllBytes(assemblyFile));
+                }
+                else
+                {
+                    assemblyStream.Dispose();
+                    pdbStream.Dispose();
+                    assemblyStream = null;
+                    pdbStream = null;
+                    assembly = Assembly.LoadFrom(assemblyFile);
+                }
+
+                var type = assembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
+                return Tuple.Create(type, compilationData);
             }
-            else
+            finally
             {
-                assembly = Assembly.LoadFrom(assemblyFile);
+                if (assemblyStream != null)
+                    assemblyStream.Dispose();
+                if (pdbStream != null)
+                    pdbStream.Dispose();
             }
-            var type = assembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
-            return Tuple.Create(type, compilationData);
         }
 
         [SecurityCritical]

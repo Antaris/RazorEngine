@@ -34,6 +34,8 @@ namespace Test.RazorEngine
             }, config =>
             {
                 config.CachingProvider = cache;
+                // Temp files exist only when Debug is on. This test checks that unload deletes them.
+                config.Debug = true;
             });
             ICompiledTemplate compiledTemplate;
             Assert.IsTrue(cache.TryRetrieveTemplate(new NameOnlyTemplateKey("test", ResolveType.Global, null), null, out compiledTemplate));
@@ -77,7 +79,8 @@ namespace Test.RazorEngine
         }
 
         /// <summary>
-        /// Tests whether we can delete tempfiles when DisableTempFileLocking is true.
+        /// DisableTempFileLocking does not select a file path. With Debug off the
+        /// assembly is in memory, so there is no temp folder to lock or delete.
         /// </summary>
         [Test]
         public void RazorEngineService_TestDisableTempFileLocking()
@@ -91,16 +94,15 @@ namespace Test.RazorEngine
                 Assert.AreEqual("0", result.Trim());
             }, config =>
             {
+                config.Debug = false;
                 config.CachingProvider = cache;
                 config.DisableTempFileLocking = true;
             });
             ICompiledTemplate compiledTemplate;
             Assert.IsTrue(cache.TryRetrieveTemplate(new NameOnlyTemplateKey("key", ResolveType.Global, null), null, out compiledTemplate));
             var data = compiledTemplate.CompilationData;
-            var folder = data.TmpFolder;
-            Assert.IsTrue(Directory.Exists(folder));
+            Assert.IsNull(data.TmpFolder);
             data.DeleteAll();
-            Assert.IsFalse(Directory.Exists(folder));
         }
     }
 }

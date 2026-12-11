@@ -1,6 +1,14 @@
 ﻿# Upgrading RazorEngine.
 
 
+## Upgrading to 5.0.0.
+
+`5.0.0` removes the Code Access Security sandbox. `IsolatedRazorEngineService` (including `IConfigCreator`, `LanguageEncodingConfigCreator`, `DefaultConfigCreator`, `SanboxHelper`, and every `Create` overload), `Engine.IsolatedRazor`, the obsolete `IsolatedTemplateService`, `IAppDomainFactory`, and `DefaultAppDomainFactory` are gone.
+
+Use `RazorEngineService` (or `Engine.Razor`) for templates you trust. Compilation writes a temp folder only when `Debug` is true. The old sandbox was not a security boundary. None of the Razor-based options, RazorEngine included, is safe for untrusted templates. See the README section "Alternatives and successors".
+
+The `4.6.0` packaging notes below still apply: one `net451` package, Razor 4.
+
 ## Upgrading to 4.6.0.
 
 `4.6.0` is the first release built only for `net451` and Razor 4 (`Microsoft.AspNetCore.Razor`). It contains `lib/net451` and nothing else.
@@ -38,7 +46,7 @@ Here are the biggest changes:
 
 - `ITemplateService` is now replaced by `IRazorEngineService` 
  * `new TemplateService(*)` is now replaced by `RazorEngineService.Create(*)` 
- * `new IsolatedTemplateService(*)` is now replaced by `IsolatedRazorEngineService.Create(*)` 
+ * `new IsolatedTemplateService(*)` was replaced by `IsolatedRazorEngineService.Create(*)`. Both were removed in 5.0.0. 
 
 - `ITemplateResolver` is now replaced by `ITemplateManager` (see separate section).
 

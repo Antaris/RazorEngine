@@ -32,7 +32,7 @@ You can find licenses of the programs this project depends on in either the "lib
 
 ## Releasing
 
-Versions come from git tags. Tags have no `v` prefix (`4.6.0`, `4.6.0-beta.1`). MinVer turns the tag on the current commit into the package version. There is one package, `RazorEngine`, targeting `net451` (Razor 4).
+Versions come from git tags. Tags have no `v` prefix (`5.0.0`, `5.0.0-beta.1`). MinVer turns the tag on the current commit into the package version, and `MinVerMinimumMajorMinor` is `5.0`. There is one package, `RazorEngine`, targeting `net451` (Razor 4). `5.0.0` removes `IsolatedRazorEngineService`.
 
 1. Add a section for the version to `doc/ReleaseNotes.md`.
 2. Merge the change to `master`.

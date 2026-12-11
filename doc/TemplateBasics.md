@@ -38,11 +38,10 @@ string result = Engine.Razor.RunCompile(template, "key", null, model);
 Because the generated anonymous type is internal so RazorEngine needs to use some tricks to make this work. 
 This is also the reason you can't use `model.GetType()` in this situation.
 RazorEngine will wrap your instance of the anonymous class in a wrapper. 
-This wrapper ensures that we can access everything, even across AppDomains (`IsolatedRazorEngineService`).
+This wrapper ensures that we can access internal members of that anonymous type.
 
 > Note: You can use this wrapper class yourself with `var model = new RazorDynamicObject(myInternalModel)`.
-> This wrapper will make sure everything works. You can even use this if you have a model that is NOT serializable which you want to use in
-> an isolated sandbox. However this will slighly hit performance.
+> This wrapper will make sure everything works. However this will slighly hit performance.
 
 ## Using Dynamic Types
 RazorEngine has support for dynamic types (those declared as `dynamic`). Again, the structure for using dynamic types is very similar.
@@ -105,7 +104,7 @@ public class MyHtmlHelper
 
 public abstract class HtmlSupportTemplateBase<T> : TemplateBase<T>
 {
-    public MyClassImplementingTemplateBase()
+    public HtmlSupportTemplateBase()
     {
         Html = new MyHtmlHelper();
     }

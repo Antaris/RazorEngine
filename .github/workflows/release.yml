@@ -4,7 +4,7 @@
 #   - NuGet/login exchanges the GitHub OIDC token for a short-lived nuget.org API key
 #   - dotnet nuget push ... --skip-duplicate
 #   - gh release create attaches the package
-# Deliberate differences: windows-latest (needs full .NET Framework for CAS/AppDomain tests),
+# Deliberate differences: windows-latest (release job runs the net451 suite on full .NET Framework),
 # tests run before anything is published, a protected "release" environment gates both the
 # nuget.org push and the GitHub release (nothing is published before approval), prerelease
 # tags are supported, and actions are pinned. See PLAN.md.

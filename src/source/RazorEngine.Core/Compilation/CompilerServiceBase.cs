@@ -109,8 +109,20 @@
         /// <summary>
         /// Gets or sets whether the compiler should load assemblies with Assembly.Load(byte[])
         /// to prevent files from being locked.
+        /// When <see cref="Debug"/> is false the assembly is compiled in memory, so this flag
+        /// does not select a file path. <see cref="RazorEngine.Templating.RazorEngineService"/>
+        /// still rejects combining it with <see cref="Debug"/>.
         /// </summary>
         public bool DisableTempFileLocking { get; set; }
+
+        /// <summary>
+        /// True when the template assembly is emitted and loaded from memory.
+        /// <see cref="Debug"/> keeps source and PDBs on disk so a debugger can step into them.
+        /// </summary>
+        protected bool UseInMemoryCompilation
+        {
+            get { return !Debug; }
+        }
 
         /// <summary>
         /// Gets the markup parser.

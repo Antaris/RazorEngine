@@ -1,4 +1,14 @@
-﻿### 4.6.0
+﻿### 5.0.0
+
+ * (BREAKING) Removed `IsolatedRazorEngineService` and the Code Access Security sandbox. Also removed `Engine.IsolatedRazor`, the obsolete `IsolatedTemplateService`, `IAppDomainFactory`, and `DefaultAppDomainFactory`. CAS is not a security boundary. Do not render untrusted templates. See the README section "Alternatives and successors".
+ * (BREAKING) Template assemblies compile in memory unless `Debug` is true. `Debug` is the only path that still writes a temp folder (source and PDBs).
+ * (BUGFIX) `UseCurrentAssembliesReferenceResolver` skips assemblies whose `Location` cannot be read, including in-memory assemblies and Azure Functions native helpers (#466).
+ * (BUGFIX) `WatchingResolvePathTemplateManager` rename events no longer double the subdirectory when `IncludeSubdirectories` is set (#537).
+ * (BUGFIX) Concurrent cache misses for the same template and normalised model type compile once. Gates are removed after the compile, and a failed compile is not cached (#606).
+ * (BUGFIX) Docs typo in the `HtmlSupportTemplateBase` example (#550).
+ * (BUILD) `MinVerMinimumMajorMinor` is 5.0. Versions still come from unprefixed git tags.
+
+### 4.6.0
 
  * (BUILD) Only `lib/net451` is shipped, depending on `Microsoft.AspNetCore.Razor` (Razor 4). The 3.x line (`net40` / `net45`, Razor 2 / Razor 3) is discontinued. Projects on net40 or net45 keep resolving 3.10.x. Projects on net451 or later that upgrade from 3.x move from `System.Web.Razor` to `Microsoft.AspNetCore.Razor`.
  * (BUILD) Versions come from git tags (no `v` prefix) via MinVer. Paket and FAKE are replaced by SDK-style projects and GitHub Actions.

@@ -11,7 +11,7 @@ dotnet test RazorEngine.Core.sln -c Release
 dotnet pack src/source/RazorEngine.Core/RazorEngine.Core.csproj -c Release -o artifacts
 ```
 
-`dotnet test` needs Windows and the .NET Framework runtime. The sandbox tests use Code Access Security, which Mono does not implement.
+`dotnet test` runs on Windows (full .NET Framework) and on Linux (Mono).
 
 There is one target, `net451`, and one package, `RazorEngine`. The old Paket/FAKE build, the `Net40` / `Net45` / `Razor4` solution platforms, and the 3.x package line are gone.
 
@@ -44,8 +44,9 @@ Z version changes are bug-fixes and are highly backwards compatible.
 #### General considerations.
 
 * From 4.6.0 the repository builds only the Razor 4 line (`net451`, `Microsoft.AspNetCore.Razor`). The 3.x packages stay on NuGet for `net40` / `net45` and are not built here.
-* The package version is the git tag on the commit (`4.6.0`, `4.6.0-beta.1`). MinVer reads it. Tags have no `v` prefix.
-* `AssemblyVersion` follows the release (`4.6.0.0` for `4.6.0`), as earlier releases did.
+* 5.0.0 removes `IsolatedRazorEngineService`. `MinVerMinimumMajorMinor` is `5.0`.
+* The package version is the git tag on the commit (`5.0.0`, `5.0.0-beta.1`). MinVer reads it. Tags have no `v` prefix.
+* `AssemblyVersion` follows the release (`5.0.0.0` for `5.0.0`), as earlier releases did.
 * Incrementing the Y version should be backwards compatible, if you do not use the API in unexpected ways.
 * Incrementing the Z version is fully backwards compatible.
 

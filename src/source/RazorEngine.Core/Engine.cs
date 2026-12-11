@@ -41,32 +41,5 @@ namespace RazorEngine
                 _service = value;
             }
         }
-
-        private static IRazorEngineService _isolatedService;
-
-        /// <summary>
-        /// Quick access to an isolated RazorEngine. See <see cref="IRazorEngineService"/>.
-        /// </summary>
-        public static IRazorEngineService IsolatedRazor
-        {
-            get
-            {
-                if (_isolatedService == null)
-                {
-                    lock (_syncLock)
-                    {
-                        if (_isolatedService == null)
-                        {
-                            _isolatedService = IsolatedRazorEngineService.Create();
-                        }
-                    }
-                }
-                return _isolatedService;
-            }
-            set
-            {
-                _isolatedService = value;
-            }
-        }
     }
 }

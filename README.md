@@ -11,9 +11,33 @@ This project is searching for new maintainers, so if you want to help write on g
 
 [![CI](https://github.com/Antaris/RazorEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/Antaris/RazorEngine/actions/workflows/ci.yml)
 
+## Breaking changes in 5.0.0
+
+`5.0.0` removes the Code Access Security sandbox. These public types and members are gone:
+
+* `IsolatedRazorEngineService`, including `IConfigCreator`, `LanguageEncodingConfigCreator`, `DefaultConfigCreator`, `SanboxHelper`, and every `Create` overload
+* `Engine.IsolatedRazor`
+* `IsolatedTemplateService` (the obsolete isolation API)
+* `IAppDomainFactory` and `DefaultAppDomainFactory`
+
+`RazorEngineService` and `Engine.Razor` remain for templates you trust. Compilation writes a temp folder only when `Debug` is true. The removed sandbox was not a security boundary.
+
+## Alternatives and successors
+
+RazorEngine 5.0 removes IsolatedRazorEngineService because its sandbox relied on Code Access Security, which isn't a real security boundary.
+
+[RazorEngineCore](https://github.com/adoconnection/RazorEngineCore) is the closest runtime-from-strings replacement on modern .NET. It has a migration guide at [Switch from RazorEngine cshtml templates](https://github.com/adoconnection/RazorEngineCore/wiki/Switch-from-RazorEngine-cshtml-templates).
+
+* [ASP.NET Core HtmlRenderer](https://learn.microsoft.com/en-us/aspnet/core/blazor/components/render-components-outside-of-aspnetcore) renders `.razor` components to a string on .NET 8+.
+* [RazorSlices](https://github.com/DamianEdwards/RazorSlices)
+* [Razor.Templating.Core](https://github.com/soundaranbu/Razor.Templating.Core)
+* [Fluid](https://github.com/sebastienros/fluid) is a Liquid template language for user-supplied templates. Its README says it isn't a security sandbox, so set its limits and use 3.0.x or later.
+
+None of the Razor-based options, RazorEngine included, is safe for untrusted templates.
+
 ## Building
 
-`4.6.0` and later ship one package, `RazorEngine`, targeting `net451` and Razor 4 (`Microsoft.AspNetCore.Razor`). The .NET 8 SDK is enough to build it. `Microsoft.NETFramework.ReferenceAssemblies` supplies the net451 reference assemblies, so a targeting pack is not required.
+`5.0.0` ships one package, `RazorEngine`, targeting `net451` and Razor 4 (`Microsoft.AspNetCore.Razor`). The .NET 8 SDK is enough to build it. `Microsoft.NETFramework.ReferenceAssemblies` supplies the net451 reference assemblies, so a targeting pack is not required.
 
 ```bash
 dotnet restore RazorEngine.Core.sln
@@ -22,15 +46,15 @@ dotnet test RazorEngine.Core.sln -c Release
 dotnet pack src/source/RazorEngine.Core/RazorEngine.Core.csproj -c Release
 ```
 
-The test projects run on Windows, where the full .NET Framework is available. The sandbox tests use Code Access Security, which Mono does not implement, so a Linux `dotnet test` run is not a complete result.
+The test projects run on Windows (full .NET Framework) and on Linux (Mono).
 
-Versions come from git tags with no `v` prefix (`4.6.0`, `4.6.0-beta.1`). See `CONTRIBUTING.md` for the release steps.
+Versions come from git tags with no `v` prefix (`5.0.0`, `5.0.0-beta.1`). `MinVerMinimumMajorMinor` is `5.0`. See `CONTRIBUTING.md` for the release steps.
 
 Projects on `net40` or `net45` should stay on the 3.10.x packages. Those lines are no longer built from this repository. A project on `net451` or later that upgrades from 3.x moves from `System.Web.Razor` to `Microsoft.AspNetCore.Razor`.
 
 ## Quickstart
 
-Install the NuGet package. Use `4.6.0` or later on `net451` and above. Use `3.10.x` on `net40` or `net45`.
+Install the NuGet package. Use `5.0.0` or later on `net451` and above. Use `3.10.x` on `net40` or `net45`.
 
 	Install-Package RazorEngine
 
@@ -137,7 +161,7 @@ See [TemplateManager and Caching documentation](http://antaris.github.io/RazorEn
 
 ## Temporary files
 
-RazorEngine tries hard to delete the temporary files it creates, but this is not always possible.
+When `Debug` is false, RazorEngine compiles the template assembly in memory and does not leave a temp folder. When `Debug` is true, source and PDBs are written to a temp folder so a debugger can step into them. RazorEngine tries hard to delete those files, but this is not always possible.
 This is especially true if you run RazorEngine from the default `AppDomain`.
 RazorEngine will warn you in this situation by writing to the stderr. 
 One way to switch into a new AppDomain is to use the following snippet:
@@ -174,11 +198,11 @@ Note that you need to `Unload` the domain to trigger cleanup.
 For the following scenario:
 
  * Your templates are limited in number.
- * You fully trust your templates / don't need isolation.
- * You don't need any kind of debugging support.
+ * You fully trust your templates.
+ * You don't need any kind of debugging support (`Debug` stays false, so nothing is written to a temp folder).
  * Your templates do not change in runtime.
 
-You can use `config.DisableTempFileLocking = true` as well. This will work in any AppDomain (including the default one).
+`config.DisableTempFileLocking` no longer selects a file path. In-memory compilation already avoids locking files. `RazorEngineService` still rejects `Debug` together with `DisableTempFileLocking`.
 To remove the RazorEngine warnings you can additionally use `config.CachingProvider = new DefaultCachingProvider(t => {})`.
 
 See also https://github.com/Antaris/RazorEngine/issues/244 for more details.
