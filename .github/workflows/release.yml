@@ -49,7 +49,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = '${{ github.ref_name }}'
-          $v = (dotnet msbuild src/source/RazorEngine.Core/RazorEngine.Core.csproj -nologo -t:MinVer -getProperty:MinVerVersion).Trim()
+          $v = (dotnet msbuild src/source/RazorEngine.Core/RazorEngine.Core.csproj -nologo -restore -t:MinVer -getProperty:MinVerVersion).Trim()
           "Tag: $tag  MinVer: $v"
           if ($v -ne $tag) { throw "MinVer version '$v' does not match tag '$tag'. Check fetch-depth and tag naming." }
           "version=$v" >> $env:GITHUB_OUTPUT
