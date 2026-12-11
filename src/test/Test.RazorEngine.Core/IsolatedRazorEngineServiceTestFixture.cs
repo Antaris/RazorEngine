@@ -816,6 +816,8 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
                 config.Debug = false;
                 config.DisableTempFileLocking = false;
                 config.CachingProvider = cache;
+                // RAZOR4 builds default to Roslyn. This probe is the CodeDom path.
+                config.CompilerServiceFactory = new DefaultCompilerServiceFactory();
                 using (var service = RazorEngineService.Create(config))
                 {
                     service.RunCompile("hi", "sandbox-mem-codedom");
@@ -888,10 +890,10 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         /// <summary>
         /// In-memory compilation loads via Assembly.Load(byte[]) and is fully trusted.
         /// CodeDom inside a sandboxed domain must keep the file path.
-        /// Roslyn cannot run in that domain on master either: loading
+        /// Roslyn cannot run in that domain on master either. Loading
         /// RazorEngineSourceReferenceResolver violates inheritance security rules on
-        /// NormalizePath (SecurityCritical override of a CodeAnalysis method). That
-        /// type is unchanged from master, so this test only records that failure.
+        /// NormalizePath, and the sandbox may also fail to bind Roslyn's dependencies.
+        /// That resolver is unchanged from master, so this test only records the failure.
         /// </summary>
         [Test]
         public void IsolatedRazorEngineService_Sandbox_CompilationStaysOnDisk()
@@ -908,9 +910,11 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
                     Assert.IsNotNull(probe.CodeDomAssemblyLocation(),
                         "CodeDom did not load the template assembly from a file inside the sandbox.");
                     string roslyn = probe.TryRoslynCompile();
-                    Assert.IsNotNull(roslyn, "Roslyn compiled inside the sandbox; master cannot load RazorEngineSourceReferenceResolver there.");
-                    StringAssert.Contains("Inheritance security rules", roslyn);
-                    StringAssert.Contains("NormalizePath", roslyn);
+                    Assert.IsNotNull(roslyn, "Roslyn compiled inside the sandbox; master cannot load it there.");
+                    bool knownFailure =
+                        roslyn.IndexOf("Inheritance security rules", StringComparison.Ordinal) >= 0
+                        || roslyn.IndexOf("Could not load file or assembly", StringComparison.Ordinal) >= 0;
+                    Assert.IsTrue(knownFailure, "Unexpected Roslyn sandbox failure: " + roslyn);
                 }
             }
             finally

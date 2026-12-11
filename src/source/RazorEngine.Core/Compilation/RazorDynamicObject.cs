@@ -71,7 +71,7 @@
                     if (!found && methodInfo != null && RazorDynamicObject.CompatibleWith(methodInfo.GetParameters(), paramTypes))
                     {
                         RejectSandboxEscape(methodInfo, partialTrust);
-                        result = methodInfo.Invoke(_component, args);
+                        result = InvokeAcceptedMember(methodInfo, args, partialTrust);
                         found = true;
                         break;
                     }
@@ -83,7 +83,7 @@
                         if (setMethod != null && RazorDynamicObject.CompatibleWith(setMethod.GetParameters(), paramTypes))
                         {
                             RejectSandboxEscape(setMethod, partialTrust);
-                            result = setMethod.Invoke(_component, args);
+                            result = InvokeAcceptedMember(setMethod, args, partialTrust);
                             found = true;
                             break;
                         }
@@ -91,7 +91,7 @@
                         if (getMethod != null && RazorDynamicObject.CompatibleWith(getMethod.GetParameters(), paramTypes))
                         {
                             RejectSandboxEscape(getMethod, partialTrust);
-                            result = getMethod.Invoke(_component, args);
+                            result = InvokeAcceptedMember(getMethod, args, partialTrust);
                             found = true;
                             break;
                         }
@@ -114,6 +114,8 @@
                 bool expressionApi = ns != null &&
                     (ns == "System.Linq.Expressions" || ns.StartsWith("System.Linq.Expressions.", StringComparison.Ordinal));
                 bool delegateApi = declaring != null && typeof(Delegate).IsAssignableFrom(declaring);
+                if (typeof(Delegate).IsAssignableFrom(method.ReturnType))
+                    delegateApi = true;
                 switch (method.Name)
                 {
                     case "Compile":
@@ -148,34 +150,37 @@
             [SecuritySafeCritical]
             public object GetResult(Invocation invocation)
             {
-                // Demand before any Assert. An assert would hide the caller's grant set.
-                // This assembly is AllowPartiallyTrustedCallers, so unmarked methods are
-                // transparent and cannot Assert. The assert has to live in this
-                // SecuritySafeCritical method: a helper's assert ends when the helper
-                // returns, and a transparent helper throws "Cannot perform CAS Asserts".
+                // No assert here. A limited assert (member access + skip verification)
+                // is captured onto the anonymously hosted dynamic method that
+                // MethodInfo.Invoke creates, and that stub then fails its own demand
+                // ("code access security information captured during the creation").
+                // Partial-trust invokes assert only inside InvokeAcceptedMember, and
+                // only after RejectSandboxEscape has refused delegate compilation.
                 bool callerIsFullyTrusted = HasUnrestrictedCallStack();
+                if (callerIsFullyTrusted)
+                    return GetResultFromFullTrust(invocation);
+                return GetResultFromPartialTrust(invocation);
+            }
 
-                // Not an unrestricted assert. Two permissions, and nothing else:
-                // - MemberAccess / RestrictedMemberAccess: anonymous types are internal,
-                //   so reading their public properties from this assembly needs reflection.
-                // - SkipVerification: on .NET Framework, MethodInfo.Invoke builds an
-                //   anonymously hosted dynamic method to perform the call. That stub
-                //   demands SkipVerification. MemberAccess alone does not satisfy it,
-                //   which is why sandboxed @Model.Name / wrapped models threw.
-                // FileIO and other demands are not asserted, so they still walk into
-                // the partial-trust template and fail. Delegate compilation is refused
-                // before Invoke (see RejectSandboxEscape). Public Create demands full
-                // trust. This remains a mitigation, not a fix for CVE-2021-46703.
-                var set = new PermissionSet(PermissionState.None);
-                set.AddPermission(new ReflectionPermission(
-                    ReflectionPermissionFlag.MemberAccess | ReflectionPermissionFlag.RestrictedMemberAccess));
-                set.AddPermission(new SecurityPermission(SecurityPermissionFlag.SkipVerification));
-                set.Assert();
+            /// <summary>
+            /// Invokes a member that RejectSandboxEscape has already allowed.
+            /// SecuritySafeCritical because this assembly allows partially trusted callers,
+            /// so an unmarked method is transparent and cannot assert. The assert stays on
+            /// this frame for the whole MethodInfo.Invoke and ends when this method returns.
+            /// </summary>
+            [SecuritySafeCritical]
+            private object InvokeAcceptedMember(MethodInfo method, object[] args, bool partialTrust)
+            {
+                if (!partialTrust)
+                    return method.Invoke(_component, args);
+
+                // Unrestricted is required for the invoke stub only. A narrower assert
+                // is recorded as the stub's grant and the stub's demand then fails.
+                // Compile / Expression / delegate members never reach this method.
+                new PermissionSet(PermissionState.Unrestricted).Assert();
                 try
                 {
-                    if (!callerIsFullyTrusted)
-                        return GetResultFromPartialTrust(invocation);
-                    return GetResultFromFullTrust(invocation);
+                    return method.Invoke(_component, args);
                 }
                 finally
                 {
