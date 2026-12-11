@@ -789,7 +789,7 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
     a();
 }".Replace("$file$", file.Replace("\\", "\\\\"));
 
-                    Assert.Catch(() => service.RunCompile(template, "cve-2021-46703"));
+                    Assert.Throws<SecurityException>(() => service.RunCompile(template, "cve-2021-46703"));
                     Assert.IsFalse(File.Exists(file), "Template wrote a file from the sandbox (CVE-2021-46703).");
                 }
             }
@@ -797,6 +797,69 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
             {
                 if (File.Exists(file))
                     File.Delete(file);
+            }
+        }
+
+        /// <summary>
+        /// Runs inside a partial-trust domain and reports the temp folder used by compilation.
+        /// A null or missing folder means the compiler took the in-memory path.
+        /// </summary>
+        public class SandboxCompilationProbe : global::RazorEngine.CrossAppDomainObject
+        {
+            /// <summary>
+            /// Compiles a trivial template with Debug and DisableTempFileLocking off.
+            /// Returns the temp folder when compilation stayed on disk.
+            /// </summary>
+            /// <param name="useRoslyn">True to use the Roslyn compiler. False uses CodeDom.</param>
+            public string CompileTempFolder(bool useRoslyn)
+            {
+                var cache = new DefaultCachingProvider(delegate(string path) { });
+                var config = new TemplateServiceConfiguration();
+                config.Debug = false;
+                config.DisableTempFileLocking = false;
+                config.CachingProvider = cache;
+                if (useRoslyn)
+                    config.CompilerServiceFactory = new global::RazorEngine.Roslyn.RoslynCompilerServiceFactory();
+
+                using (var service = RazorEngineService.Create(config))
+                {
+                    service.RunCompile("hi", "sandbox-mem");
+                }
+
+                ICompiledTemplate compiled;
+                if (!cache.TryRetrieveTemplate(new NameOnlyTemplateKey("sandbox-mem", ResolveType.Global, null), null, out compiled))
+                    return null;
+                var folder = compiled.CompilationData.TmpFolder;
+                if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+                    return null;
+                return folder;
+            }
+        }
+
+        /// <summary>
+        /// In-memory compilation loads via Assembly.Load(byte[]) and is fully trusted.
+        /// Inside a sandboxed domain both compilers must keep the file-based path.
+        /// </summary>
+        [Test]
+        public void IsolatedRazorEngineService_Sandbox_CompilationStaysOnDisk()
+        {
+            var domain = SandboxCreator();
+            try
+            {
+                ObjectHandle handle = Activator.CreateInstanceFrom(
+                    domain,
+                    typeof(SandboxCompilationProbe).Assembly.ManifestModule.FullyQualifiedName,
+                    typeof(SandboxCompilationProbe).FullName);
+                using (var probe = (SandboxCompilationProbe)handle.Unwrap())
+                {
+                    Assert.IsNotNull(probe.CompileTempFolder(false), "CodeDom compiled in memory inside the sandbox.");
+                    Assert.IsNotNull(probe.CompileTempFolder(true), "Roslyn compiled in memory inside the sandbox.");
+                }
+            }
+            finally
+            {
+                if (domain != null)
+                    AppDomain.Unload(domain);
             }
         }
 
