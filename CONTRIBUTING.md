@@ -36,6 +36,6 @@ Versions come from git tags. Tags have no `v` prefix (`4.6.0`, `4.6.0-beta.1`). 
 
 1. Add a section for the version to `doc/ReleaseNotes.md`.
 2. Merge the change to `master`.
-3. Push a tag that matches that version. The Release workflow builds, tests and packs on Windows, creates a GitHub release, and pushes the package to nuget.org after the `release` environment is approved.
+3. Push a tag that matches that version. The Release workflow builds, tests and packs on Windows. After the `release` environment is approved it pushes the package to nuget.org and then creates the GitHub release. Nothing is published before that approval.
 
 The one-time GitHub and nuget.org setup (Trusted Publishing policy, the `release` environment, and the `NUGET_USER` secret) is described in the pull request that introduced this workflow. Do not push a tag until that setup is in place.
