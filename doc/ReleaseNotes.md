@@ -1,4 +1,9 @@
-﻿### 3.10.1-alpha001 / 4.5.1-alpha001
+﻿### 4.6.0
+
+ * (BUILD) Only `lib/net451` is shipped, depending on `Microsoft.AspNetCore.Razor` (Razor 4). The 3.x line (`net40` / `net45`, Razor 2 / Razor 3) is discontinued. Projects on net40 or net45 keep resolving 3.10.x. Projects on net451 or later that upgrade from 3.x move from `System.Web.Razor` to `Microsoft.AspNetCore.Razor`.
+ * (BUILD) Versions come from git tags (no `v` prefix) via MinVer. Paket and FAKE are replaced by SDK-style projects and GitHub Actions.
+
+### 3.10.1-alpha001 / 4.5.1-alpha001
 
  * (NEW) Merge RazorEngine.Roslyn into RazorEngine.Core, thanks conniey (https://github.com/Antaris/RazorEngine/pull/480)
 

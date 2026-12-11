@@ -9,20 +9,28 @@ This project is searching for new maintainers, so if you want to help write on g
 
 ## Build status
 
-Develop Branch (`master`)
+[![CI](https://github.com/Antaris/RazorEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/Antaris/RazorEngine/actions/workflows/ci.yml)
 
-[![Build Status](https://travis-ci.org/Antaris/RazorEngine.svg?branch=master)](https://travis-ci.org/Antaris/RazorEngine)
-[![Build status](https://ci.appveyor.com/api/projects/status/39bi38wonhwolrgy/branch/master?svg=true)](https://ci.appveyor.com/project/Antaris/razorengine/branch/master)
+## Building
 
-Release Branch (`releases`)
+`4.6.0` and later ship one package, `RazorEngine`, targeting `net451` and Razor 4 (`Microsoft.AspNetCore.Razor`). The .NET 8 SDK is enough to build it. `Microsoft.NETFramework.ReferenceAssemblies` supplies the net451 reference assemblies, so a targeting pack is not required.
 
-[![Build Status](https://travis-ci.org/Antaris/RazorEngine.svg?branch=releases)](https://travis-ci.org/Antaris/RazorEngine)
-[![Build status](https://ci.appveyor.com/api/projects/status/39bi38wonhwolrgy/branch/releases?svg=true)](https://ci.appveyor.com/project/Antaris/razorengine/branch/releases)
+```bash
+dotnet restore RazorEngine.Core.sln
+dotnet build RazorEngine.Core.sln -c Release
+dotnet test RazorEngine.Core.sln -c Release
+dotnet pack src/source/RazorEngine.Core/RazorEngine.Core.csproj -c Release
+```
 
+The test projects run on Windows, where the full .NET Framework is available. The sandbox tests use Code Access Security, which Mono does not implement, so a Linux `dotnet test` run is not a complete result.
+
+Versions come from git tags with no `v` prefix (`4.6.0`, `4.6.0-beta.1`). See `CONTRIBUTING.md` for the release steps.
+
+Projects on `net40` or `net45` should stay on the 3.10.x packages. Those lines are no longer built from this repository. A project on `net451` or later that upgrades from 3.x moves from `System.Web.Razor` to `Microsoft.AspNetCore.Razor`.
 
 ## Quickstart
 
-First install the nuget package (>=3.5.0).
+Install the NuGet package. Use `4.6.0` or later on `net451` and above. Use `3.10.x` on `net40` or `net45`.
 
 	Install-Package RazorEngine
 

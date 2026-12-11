@@ -32,10 +32,10 @@ You can find licenses of the programs this project depends on in either the "lib
 
 ## Releasing
 
-1. Update `ReleaseNotes.md`
-2. Update `buildConfig.fsx` (versions)
-   Roslyn Package versions only need to increased when we changed public API or when we made changes there.
+Versions come from git tags. Tags have no `v` prefix (`4.6.0`, `4.6.0-beta.1`). MinVer turns the tag on the current commit into the package version. There is one package, `RazorEngine`, targeting `net451` (Razor 4).
 
-3. Run `yaaf_merge_master=true PUSH_ROSLYN=true nugetkey=<accesskey> ./build.sh Release`
-   - `yaaf_merge_master` -> can be used on build servers to force-switch on develop branch for the version bump commit.
-   - `PUSH_ROSLYN` -> push the roslyn packages (if you increased their versions above)
+1. Add a section for the version to `doc/ReleaseNotes.md`.
+2. Merge the change to `master`.
+3. Push a tag that matches that version. The Release workflow builds, tests and packs on Windows, creates a GitHub release, and pushes the package to nuget.org after the `release` environment is approved.
+
+The one-time GitHub and nuget.org setup (Trusted Publishing policy, the `release` environment, and the `NUGET_USER` secret) is described in the pull request that introduced this workflow. Do not push a tag until that setup is in place.

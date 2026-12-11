@@ -1,11 +1,14 @@
 ﻿# Upgrading RazorEngine.
 
 
-## Upgrading to 4.x.
+## Upgrading to 4.6.0.
 
-While Razor 4 is still beta we do not recommend upgrading to 4.x on production systems.
-4.x releases will have the same features/API of 3.x releases but will use Razor-4 instead of Razor-2 and Razor-3.
-Some obsolete APIs will be removed so see the `Upgrading to 3.5.0` guide.
+`4.6.0` is the first release built only for `net451` and Razor 4 (`Microsoft.AspNetCore.Razor`). It contains `lib/net451` and nothing else.
+
+- Projects that target `net40` or `net45` are not offered 4.6.0. Stay on `3.10.x` (`System.Web.Razor` / `Microsoft.AspNet.Razor`).
+- Projects on `net451` or later that move from 3.x to 4.6.0 change Razor dependency from Razor 3 (`System.Web.Razor`) to Razor 4 (`Microsoft.AspNetCore.Razor`). That is the same step as moving from 3.x to the earlier 4.x prereleases.
+
+4.x releases use Razor 4 instead of Razor 2 and Razor 3. Some obsolete APIs were removed on that line, so see the `Upgrading to 3.5.0` guide.
 
 Razor 4 changed quite a bit of its internals,
 see https://github.com/aspnet/Razor/releases for a complete list of changes.
