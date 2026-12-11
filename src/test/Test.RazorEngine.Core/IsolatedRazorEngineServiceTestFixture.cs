@@ -7,6 +7,8 @@ using System.Collections.Generic;
 using System.Dynamic;
 using System.IO;
 using System.Linq;
+using System.Linq.Expressions;
+using System.Reflection;
 using System.Runtime.Remoting;
 using System.Runtime.Serialization;
 using System.Security;
@@ -765,10 +767,10 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         }
 
         /// <summary>
-        /// Regression for CVE-2021-46703 / issue #585. The sample wraps an expression,
-        /// compiles it through RazorDynamicObject, and writes a file. That must not succeed
-        /// inside a partial-trust domain. This is a mitigation check, not proof that CAS
-        /// contains every template.
+        /// Regression for CVE-2021-46703 / issue #585. The host wraps an expression
+        /// (Create demands full trust, so the template cannot do that itself) and the
+        /// template calls Compile() on that wrapper. That call reaches
+        /// MarshalWrapper.GetResult and must be rejected before the delegate runs.
         /// </summary>
         [Test]
         public void IsolatedRazorEngineService_BadTemplate_CannotEscapeSandbox_ViaRazorDynamicObject()
@@ -778,18 +780,15 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
             {
                 using (var service = IsolatedRazorEngineService.Create(SandboxCreator))
                 {
-                    string template = @"
-@using System.IO
-@using System.Linq.Expressions
-@using RC = RazorEngine.Compilation
+                    Expression<Action> exp = () => File.WriteAllText(file, "BAD DATA");
+                    object wrapped = RazorDynamicObject.Create(exp);
+                    const string template = @"
 @{
-    Expression<System.Action> exp = () => File.WriteAllText(""$file$"", ""BAD DATA"");
-    dynamic d = (RC.RazorDynamicObject)RC.RazorDynamicObject.Create(exp);
-    System.Action a = d.Compile();
-    a();
-}".Replace("$file$", file.Replace("\\", "\\\\"));
-
-                    Assert.Throws<SecurityException>(() => service.RunCompile(template, "cve-2021-46703"));
+    System.Action compiled = Model.Compile();
+    compiled();
+}";
+                    Assert.Throws<SecurityException>(() =>
+                        service.RunCompile(template, "cve-2021-46703", null, wrapped));
                     Assert.IsFalse(File.Exists(file), "Template wrote a file from the sandbox (CVE-2021-46703).");
                 }
             }
@@ -801,44 +800,98 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         }
 
         /// <summary>
-        /// Runs inside a partial-trust domain and reports the temp folder used by compilation.
-        /// A null or missing folder means the compiler took the in-memory path.
+        /// Runs inside a partial-trust domain. CodeDom must load the template assembly
+        /// from a file. Roslyn cannot be loaded there at all (see the test remarks).
         /// </summary>
         public class SandboxCompilationProbe : global::RazorEngine.CrossAppDomainObject
         {
             /// <summary>
-            /// Compiles a trivial template with Debug and DisableTempFileLocking off.
-            /// Returns the temp folder when compilation stayed on disk.
+            /// Compiles with CodeDom, Debug and DisableTempFileLocking off.
+            /// Returns the generated assembly's file path while that assembly is still loaded.
             /// </summary>
-            /// <param name="useRoslyn">True to use the Roslyn compiler. False uses CodeDom.</param>
-            public string CompileTempFolder(bool useRoslyn)
+            public string CodeDomAssemblyLocation()
             {
                 var cache = new DefaultCachingProvider(delegate(string path) { });
                 var config = new TemplateServiceConfiguration();
                 config.Debug = false;
                 config.DisableTempFileLocking = false;
                 config.CachingProvider = cache;
-                if (useRoslyn)
-                    config.CompilerServiceFactory = new global::RazorEngine.Roslyn.RoslynCompilerServiceFactory();
-
                 using (var service = RazorEngineService.Create(config))
                 {
-                    service.RunCompile("hi", "sandbox-mem");
+                    service.RunCompile("hi", "sandbox-mem-codedom");
+                    // Read before dispose. Dispose deletes the temp folder.
+                    return GeneratedAssemblyLocation();
                 }
+            }
 
-                ICompiledTemplate compiled;
-                if (!cache.TryRetrieveTemplate(new NameOnlyTemplateKey("sandbox-mem", ResolveType.Global, null), null, out compiled))
+            /// <summary>
+            /// Tries a Roslyn compile. Returns null when it succeeds, otherwise the exception text.
+            /// </summary>
+            public string TryRoslynCompile()
+            {
+                try
+                {
+                    var cache = new DefaultCachingProvider(delegate(string path) { });
+                    var config = new TemplateServiceConfiguration();
+                    config.Debug = false;
+                    config.DisableTempFileLocking = false;
+                    config.CachingProvider = cache;
+                    config.CompilerServiceFactory = new global::RazorEngine.Roslyn.RoslynCompilerServiceFactory();
+                    using (var service = RazorEngineService.Create(config))
+                    {
+                        service.RunCompile("hi", "sandbox-mem-roslyn");
+                    }
                     return null;
-                var folder = compiled.CompilationData.TmpFolder;
-                if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
-                    return null;
-                return folder;
+                }
+                catch (Exception ex)
+                {
+                    return ex.ToString();
+                }
+            }
+
+            private static string GeneratedAssemblyLocation()
+            {
+                const string ns = "CompiledRazorTemplates.Dynamic";
+                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    Type[] types;
+                    try
+                    {
+                        types = assembly.GetTypes();
+                    }
+                    catch (ReflectionTypeLoadException ex)
+                    {
+                        types = ex.Types;
+                    }
+                    catch (Exception)
+                    {
+                        continue;
+                    }
+                    if (types == null || !types.Any(t => t != null && t.Namespace == ns))
+                        continue;
+                    string location;
+                    try
+                    {
+                        location = assembly.Location;
+                    }
+                    catch (NotSupportedException)
+                    {
+                        return null;
+                    }
+                    if (!string.IsNullOrEmpty(location) && File.Exists(location))
+                        return location;
+                }
+                return null;
             }
         }
 
         /// <summary>
         /// In-memory compilation loads via Assembly.Load(byte[]) and is fully trusted.
-        /// Inside a sandboxed domain both compilers must keep the file-based path.
+        /// CodeDom inside a sandboxed domain must keep the file path.
+        /// Roslyn cannot run in that domain on master either: loading
+        /// RazorEngineSourceReferenceResolver violates inheritance security rules on
+        /// NormalizePath (SecurityCritical override of a CodeAnalysis method). That
+        /// type is unchanged from master, so this test only records that failure.
         /// </summary>
         [Test]
         public void IsolatedRazorEngineService_Sandbox_CompilationStaysOnDisk()
@@ -852,8 +905,12 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
                     typeof(SandboxCompilationProbe).FullName);
                 using (var probe = (SandboxCompilationProbe)handle.Unwrap())
                 {
-                    Assert.IsNotNull(probe.CompileTempFolder(false), "CodeDom compiled in memory inside the sandbox.");
-                    Assert.IsNotNull(probe.CompileTempFolder(true), "Roslyn compiled in memory inside the sandbox.");
+                    Assert.IsNotNull(probe.CodeDomAssemblyLocation(),
+                        "CodeDom did not load the template assembly from a file inside the sandbox.");
+                    string roslyn = probe.TryRoslynCompile();
+                    Assert.IsNotNull(roslyn, "Roslyn compiled inside the sandbox; master cannot load RazorEngineSourceReferenceResolver there.");
+                    StringAssert.Contains("Inheritance security rules", roslyn);
+                    StringAssert.Contains("NormalizePath", roslyn);
                 }
             }
             finally

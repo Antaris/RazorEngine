@@ -149,6 +149,10 @@
             public object GetResult(Invocation invocation)
             {
                 // Demand before any Assert. An assert would hide the caller's grant set.
+                // This assembly is AllowPartiallyTrustedCallers, so unmarked methods are
+                // transparent and cannot Assert. The assert has to live in this
+                // SecuritySafeCritical method: a helper's assert ends when the helper
+                // returns, and a transparent helper throws "Cannot perform CAS Asserts".
                 bool callerIsFullyTrusted = HasUnrestrictedCallStack();
 
                 // Not an unrestricted assert. Two permissions, and nothing else:
@@ -160,10 +164,13 @@
                 //   which is why sandboxed @Model.Name / wrapped models threw.
                 // FileIO and other demands are not asserted, so they still walk into
                 // the partial-trust template and fail. Delegate compilation is refused
-                // before Invoke (see RejectSandboxEscape), and public Create demands
-                // full trust, so a template cannot wrap its own Expression and Compile
-                // it under this assert (CVE-2021-46703). This remains a mitigation.
-                AssertForMemberInvoke();
+                // before Invoke (see RejectSandboxEscape). Public Create demands full
+                // trust. This remains a mitigation, not a fix for CVE-2021-46703.
+                var set = new PermissionSet(PermissionState.None);
+                set.AddPermission(new ReflectionPermission(
+                    ReflectionPermissionFlag.MemberAccess | ReflectionPermissionFlag.RestrictedMemberAccess));
+                set.AddPermission(new SecurityPermission(SecurityPermissionFlag.SkipVerification));
+                set.Assert();
                 try
                 {
                     if (!callerIsFullyTrusted)
@@ -174,15 +181,6 @@
                 {
                     CodeAccessPermission.RevertAssert();
                 }
-            }
-
-            private static void AssertForMemberInvoke()
-            {
-                var set = new PermissionSet(PermissionState.None);
-                set.AddPermission(new ReflectionPermission(
-                    ReflectionPermissionFlag.MemberAccess | ReflectionPermissionFlag.RestrictedMemberAccess));
-                set.AddPermission(new SecurityPermission(SecurityPermissionFlag.SkipVerification));
-                set.Assert();
             }
 
             private static bool HasUnrestrictedCallStack()
