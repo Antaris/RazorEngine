@@ -83,8 +83,22 @@ namespace RazorEngine.Templating
 
         void watcher_Renamed(object sender, RenamedEventArgs e)
         {
-            watcher_Changed(sender, new FileSystemEventArgs(WatcherChangeTypes.Deleted, e.OldFullPath, e.OldName));
-            watcher_Changed(sender, new FileSystemEventArgs(WatcherChangeTypes.Created, e.FullPath, e.Name));
+            // FileSystemEventArgs combines its directory argument with Name to form FullPath.
+            // IncludeSubdirectories is true, so Name is already relative to the watch root
+            // (for example "sub\file.cshtml"). Pairing that relative name with
+            // GetDirectoryName(FullPath) would duplicate the subdirectory.
+            var root = ((FileSystemWatcher)sender).Path;
+            watcher_Changed(sender, CreateRenameNotification(root, WatcherChangeTypes.Deleted, e.OldName));
+            watcher_Changed(sender, CreateRenameNotification(root, WatcherChangeTypes.Created, e.Name));
+        }
+
+        /// <summary>
+        /// Builds a rename notification whose <see cref="FileSystemEventArgs.FullPath"/> is
+        /// <paramref name="watchRoot"/> combined with <paramref name="relativeName"/>.
+        /// </summary>
+        internal static FileSystemEventArgs CreateRenameNotification(string watchRoot, WatcherChangeTypes changeType, string relativeName)
+        {
+            return new FileSystemEventArgs(changeType, watchRoot ?? string.Empty, relativeName);
         }
 
         /// <summary>

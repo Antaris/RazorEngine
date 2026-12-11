@@ -15,8 +15,20 @@
     
 
     /// <summary>
-    /// Provides template parsing and compilation in an isolated application domain.
+    /// Provides template parsing and compilation in another application domain.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// By default <see cref="Create()"/> refuses to start when Code Access Security is not
+    /// enforced, or when the domain is fully trusted, because that domain would not be a sandbox.
+    /// Callers that only want a separate domain so template assemblies can be unloaded must opt in
+    /// with <c>allowFullyTrustedAppDomain: true</c>. That opt-in is not a sandbox.
+    /// </para>
+    /// <para>
+    /// Code Access Security is not a security boundary. Do not use this type to render untrusted
+    /// templates. See doc/Isolation.md.
+    /// </para>
+    /// </remarks>
     public class IsolatedRazorEngineService : IRazorEngineService
     {
         /// <summary>
@@ -130,21 +142,41 @@
         /// </summary>
         /// <param name="configCreator">The instance to provide the configuration in the new <see cref="AppDomain"/>.</param>
         /// <param name="appDomainFactory">The application domain factory.</param>
+        /// <param name="allowFullyTrustedAppDomain">
+        /// True to allow a fully trusted domain (unload-only). False refuses when the domain
+        /// cannot actually sandbox template code.
+        /// </param>
+        /// <param name="ownsAppDomain">
+        /// True when this service created the domain and may unload it if startup fails.
+        /// Caller-supplied domains are left alone.
+        /// </param>
         [SecurityCritical]
-        internal IsolatedRazorEngineService(IConfigCreator configCreator, IAppDomainFactory appDomainFactory)
+        internal IsolatedRazorEngineService(IConfigCreator configCreator, IAppDomainFactory appDomainFactory, bool allowFullyTrustedAppDomain, bool ownsAppDomain)
         {
             _appDomain = CreateAppDomain(appDomainFactory ?? new DefaultAppDomainFactory());
-            var config = configCreator ?? new DefaultConfigCreator();
-            
-            ObjectHandle handle = 
-                Activator.CreateInstanceFrom(
-                    _appDomain, typeof(SanboxHelper).Assembly.ManifestModule.FullyQualifiedName,
-                    typeof(SanboxHelper).FullName
-                );
-
-            using (var helper = (SanboxHelper)handle.Unwrap())
+            try
             {
-                _proxy = helper.CreateEngine(config);
+                EnsureIsolationIsAvailable(_appDomain, allowFullyTrustedAppDomain);
+                var config = configCreator ?? new DefaultConfigCreator();
+
+                ObjectHandle handle =
+                    Activator.CreateInstanceFrom(
+                        _appDomain, typeof(SanboxHelper).Assembly.ManifestModule.FullyQualifiedName,
+                        typeof(SanboxHelper).FullName
+                    );
+
+                using (var helper = (SanboxHelper)handle.Unwrap())
+                {
+                    _proxy = helper.CreateEngine(config);
+                }
+            }
+            catch
+            {
+                // Only unload a domain this service created. A caller-supplied domain
+                // stays loaded so the caller can dispose of it.
+                if (ownsAppDomain)
+                    TryUnload(_appDomain);
+                throw;
             }
         }
 
@@ -163,7 +195,20 @@
         [SecurityCritical]
         public static IRazorEngineService Create()
         {
-            return Create(null, (IAppDomainFactory)null);
+            return Create(null, (IAppDomainFactory)null, false);
+        }
+
+        /// <summary>
+        /// Creates a new <see cref="IRazorEngineService"/> in another <see cref="AppDomain"/>.
+        /// </summary>
+        /// <param name="allowFullyTrustedAppDomain">
+        /// True for unload-only isolation in a fully trusted domain. False (the default on
+        /// <see cref="Create()"/>) refuses to start unless the domain is a real partial-trust sandbox.
+        /// </param>
+        [SecurityCritical]
+        public static IRazorEngineService Create(bool allowFullyTrustedAppDomain)
+        {
+            return Create(null, (IAppDomainFactory)null, allowFullyTrustedAppDomain);
         }
 
         /// <summary>
@@ -173,7 +218,16 @@
         [SecurityCritical]
         public static IRazorEngineService Create(IConfigCreator config)
         {
-            return Create(config, (IAppDomainFactory)null);
+            return Create(config, (IAppDomainFactory)null, false);
+        }
+
+        /// <summary>
+        /// Creates a new <see cref="IRazorEngineService"/> instance which executes the templates in a new <see cref="AppDomain"/>.
+        /// </summary>
+        [SecurityCritical]
+        public static IRazorEngineService Create(IConfigCreator config, bool allowFullyTrustedAppDomain)
+        {
+            return Create(config, (IAppDomainFactory)null, allowFullyTrustedAppDomain);
         }
 
         /// <summary>
@@ -183,7 +237,16 @@
         [SecurityCritical]
         public static IRazorEngineService Create(IAppDomainFactory appDomainFactory)
         {
-            return Create(null, appDomainFactory);
+            return Create(null, appDomainFactory, false);
+        }
+
+        /// <summary>
+        /// Creates a new <see cref="IRazorEngineService"/> instance which executes the templates in a new <see cref="AppDomain"/>.
+        /// </summary>
+        [SecurityCritical]
+        public static IRazorEngineService Create(IAppDomainFactory appDomainFactory, bool allowFullyTrustedAppDomain)
+        {
+            return Create(null, appDomainFactory, allowFullyTrustedAppDomain);
         }
 
         /// <summary>
@@ -193,7 +256,16 @@
         [SecurityCritical]
         public static IRazorEngineService Create(Func<AppDomain> appDomainFactory)
         {
-            return Create(null, new DelegateAppDomainFactory(appDomainFactory));
+            return Create(null, appDomainFactory, false);
+        }
+
+        /// <summary>
+        /// Creates a new <see cref="IRazorEngineService"/> instance which executes the templates in a new <see cref="AppDomain"/>.
+        /// </summary>
+        [SecurityCritical]
+        public static IRazorEngineService Create(Func<AppDomain> appDomainFactory, bool allowFullyTrustedAppDomain)
+        {
+            return Create(null, appDomainFactory, allowFullyTrustedAppDomain);
         }
 
         /// <summary>
@@ -203,7 +275,19 @@
         [SecurityCritical]
         public static IRazorEngineService Create(IConfigCreator configCreator, Func<AppDomain> appDomainFactory)
         {
-            return Create(configCreator, new DelegateAppDomainFactory(appDomainFactory));
+            return Create(configCreator, appDomainFactory, false);
+        }
+
+        /// <summary>
+        /// Creates a new <see cref="IRazorEngineService"/> instance which executes the templates in a new <see cref="AppDomain"/>.
+        /// </summary>
+        [SecurityCritical]
+        public static IRazorEngineService Create(IConfigCreator configCreator, Func<AppDomain> appDomainFactory, bool allowFullyTrustedAppDomain)
+        {
+            if (appDomainFactory == null)
+                throw new ArgumentNullException("appDomainFactory");
+            // The delegate is caller-supplied, so the domain is not unloaded on failure.
+            return Create(configCreator, new DelegateAppDomainFactory(appDomainFactory), allowFullyTrustedAppDomain);
         }
 
         /// <summary>
@@ -213,6 +297,20 @@
         [SecurityCritical]
         public static IRazorEngineService Create(IConfigCreator configCreator, IAppDomainFactory appDomainFactory)
         {
+            return Create(configCreator, appDomainFactory, false);
+        }
+
+        /// <summary>
+        /// Creates a new <see cref="IRazorEngineService"/> instance which executes the templates in a new <see cref="AppDomain"/>.
+        /// </summary>
+        /// <param name="configCreator">Configuration constructed inside the new domain.</param>
+        /// <param name="appDomainFactory">Domain factory. Null uses <see cref="DefaultAppDomainFactory"/>.</param>
+        /// <param name="allowFullyTrustedAppDomain">
+        /// True to allow a fully trusted domain for unload-only isolation.
+        /// </param>
+        [SecurityCritical]
+        public static IRazorEngineService Create(IConfigCreator configCreator, IAppDomainFactory appDomainFactory, bool allowFullyTrustedAppDomain)
+        {
             configCreator = configCreator ?? new DefaultConfigCreator();
             var config = configCreator.CreateConfiguration();
             if (config.DisableTempFileLocking)
@@ -220,12 +318,93 @@
                 throw new InvalidOperationException("DisableTempFileLocking is not supported in the context of Isolation, because it will escape any kind of sandbox. Besides that it's not required because RazorEngine will be able to cleanup the tempfiles in this scenario. Just make sure to call AppDomain.Unload when you are done.");
             }
 
-            var isolated = new IsolatedRazorEngineService(configCreator, appDomainFactory);
+            bool ownsAppDomain = appDomainFactory == null;
+            var isolated = new IsolatedRazorEngineService(configCreator, appDomainFactory, allowFullyTrustedAppDomain, ownsAppDomain);
             return new DynamicWrapperService(isolated, true, config.AllowMissingPropertiesOnDynamic);
         }
         #endregion
         
         #region Methods
+
+        /// <summary>
+        /// Refuses to present isolation as a sandbox when CAS is not enforced or the domain is fully trusted.
+        /// </summary>
+        private static void EnsureIsolationIsAvailable(AppDomain domain, bool allowFullyTrustedAppDomain)
+        {
+            if (allowFullyTrustedAppDomain)
+                return;
+
+            if (!IsCasEnforced())
+            {
+                throw new InvalidOperationException(
+                    "IsolatedRazorEngineService cannot sandbox templates because this runtime does not enforce Code Access Security. "
+                    + "Refusing to run templates under an isolation facade that would be full trust. "
+                    + "This check is hardening, not a fix for template sandbox escapes. "
+                    + "For trusted templates that only need another AppDomain so assemblies can be unloaded, "
+                    + "call an overload with allowFullyTrustedAppDomain: true. "
+                    + "For untrusted templates, render out of process as a low-privilege user, or use a non-code template language such as Scriban or Fluid. "
+                    + "See doc/Isolation.md.");
+            }
+
+            bool fullyTrusted;
+            try
+            {
+                fullyTrusted = domain.IsFullyTrusted;
+            }
+            catch (SecurityException)
+            {
+                fullyTrusted = true;
+            }
+
+            if (fullyTrusted)
+            {
+                throw new InvalidOperationException(
+                    "The AppDomain passed to IsolatedRazorEngineService is fully trusted, so it does not sandbox template code. "
+                    + "On .NET Framework, SecurityManager.SecurityEnabled is always true and does not detect this. "
+                    + "Pass a partial-trust domain, or call an overload with allowFullyTrustedAppDomain: true when you only need the domain unloaded and you trust the templates. "
+                    + "Code Access Security is not a security boundary. See doc/Isolation.md.");
+            }
+        }
+
+        /// <summary>
+        /// .NET Framework exposes SecurityManager.SecurityEnabled (always true since .NET 4).
+        /// Mono exposes the same property and it is false unless CAS was turned on.
+        /// </summary>
+        private static bool IsCasEnforced()
+        {
+            Type securityManagerType = Type.GetType("System.Security.SecurityManager, mscorlib");
+            if (securityManagerType == null)
+                return false;
+
+            var property = securityManagerType.GetProperty("SecurityEnabled")
+                         ?? securityManagerType.GetProperty("IsSecurityEnabled");
+            if (property == null || !property.CanRead)
+                return false;
+
+            try
+            {
+                object value = property.GetValue(null, null);
+                return value is bool && (bool)value;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static void TryUnload(AppDomain domain)
+        {
+            if (domain == null)
+                return;
+            try
+            {
+                AppDomain.Unload(domain);
+            }
+            catch (Exception)
+            {
+                // Startup is already failing. Do not replace that exception with an unload failure.
+            }
+        }
 
         /// <summary>
         /// Creates an application domain.

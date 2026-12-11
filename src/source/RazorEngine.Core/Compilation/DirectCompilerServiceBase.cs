@@ -85,13 +85,16 @@
                 .ToArray();
             var haveMscorlib = fileAssemblies.Any(a => a.Contains("mscorlib.dll"));
 
+            // In-memory compilation (GenerateInMemory) loads via Assembly.Load(byte[]) inside
+            // the CodeDom provider, which marks the assembly fully trusted. Use it only when
+            // UseInMemoryCompilation is true. Debug and DisableTempFileLocking stay on disk.
+            bool inMemory = UseInMemoryCompilation;
             var @params = new CompilerParameters
             {
-                GenerateInMemory = false,
+                GenerateInMemory = inMemory,
                 GenerateExecutable = false,
                 IncludeDebugInformation = Debug,
                 TreatWarningsAsErrors = false,
-                TempFiles = new TempFileCollection(GetTemporaryDirectory(), true),
                 CompilerOptions =
                     string.Format("/target:library /optimize /define:RAZORENGINE {0}",
                         haveMscorlib ? "/nostdlib" : "")
@@ -99,11 +102,14 @@
 
 
             @params.ReferencedAssemblies.AddRange(fileAssemblies);
-            var tempDir = @params.TempFiles.TempDir;
-            var assemblyName = Path.Combine(tempDir,
-                String.Format("{0}.dll", GetAssemblyName(context)));
-            @params.TempFiles.AddFile(assemblyName, true);
-            @params.OutputAssembly = assemblyName;
+            if (!inMemory)
+            {
+                @params.TempFiles = new TempFileCollection(GetTemporaryDirectory(), true);
+                var assemblyName = Path.Combine(@params.TempFiles.TempDir,
+                    String.Format("{0}.dll", GetAssemblyName(context)));
+                @params.TempFiles.AddFile(assemblyName, true);
+                @params.OutputAssembly = assemblyName;
+            }
             
             var results = _codeDomProvider.CompileAssemblyFromSource(@params, new [] { sourceCode });
             if (Debug)
@@ -232,12 +238,13 @@
             var compileResult = result.Item1;
 
             CompilationData tmpDir;
-            if (compileResult.TempFiles != null)
+            if (!UseInMemoryCompilation && compileResult.TempFiles != null)
             {
                 tmpDir = new CompilationData(result.Item2, compileResult.TempFiles.TempDir);
             }
             else
             {
+                // Nothing on disk to clean up. DeleteAll is a no-op for a null folder.
                 tmpDir = new CompilationData(result.Item2, null);
             }
 
@@ -256,23 +263,39 @@
                             error.IsWarning)),
                     tmpDir, context.TemplateContent);
             }
-            // Make sure we load the assembly from a file and not with
-            // Load(byte[]) (or it will be fully trusted!)
-            var assemblyPath = compileResult.PathToAssembly;
-            if (DisableTempFileLocking)
+            Assembly assembly;
+            if (UseInMemoryCompilation)
             {
-                compileResult.CompiledAssembly = Assembly.Load(File.ReadAllBytes(assemblyPath));
+                // The provider has already loaded the assembly. CompiledAssembly is an Assembly;
+                // it is never a byte[]. Loading bytes ourselves would also escape a sandbox,
+                // which is why UseInMemoryCompilation is false unless the domain is fully trusted.
+                assembly = compileResult.CompiledAssembly;
+                if (assembly == null)
+                    throw new TemplateLoadingException("In-memory CodeDom compilation did not produce an assembly.");
             }
             else
             {
-                compileResult.CompiledAssembly = Assembly.LoadFile(assemblyPath);
+                // Make sure we load the assembly from a file and not with
+                // Load(byte[]) (or it will be fully trusted!) when this domain is a sandbox.
+                // DisableTempFileLocking still loads bytes, but only in a fully trusted domain,
+                // so the flag keeps its meaning: the file is not locked and can be deleted.
+                var assemblyPath = compileResult.PathToAssembly;
+                if (DisableTempFileLocking && CurrentDomainIsFullyTrusted())
+                {
+                    assembly = Assembly.Load(File.ReadAllBytes(assemblyPath));
+                }
+                else
+                {
+                    assembly = Assembly.LoadFile(assemblyPath);
+                }
             }
-            var type = compileResult.CompiledAssembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
+            compileResult.CompiledAssembly = assembly;
+            var type = assembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
             if (type == null)
             {
                 try
                 {
-                    compileResult.CompiledAssembly.GetTypes();
+                    assembly.GetTypes();
                 }
                 catch (Exception e)
                 {

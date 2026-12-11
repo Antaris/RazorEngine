@@ -51,9 +51,26 @@ namespace RazorEngine.Compilation
         [SecuritySafeCritical]
         public void DeleteAll()
         {
-            (new PermissionSet(PermissionState.Unrestricted)).Assert();
+            // The constructor is public, so a partially trusted template could pass an
+            // arbitrary path. Demand first: an assert must not run for that caller.
+            // Full-trust cleanup still reaches the file operations below.
+            new PermissionSet(PermissionState.Unrestricted).Demand();
             if (tmpFolder != null)
             {
+                new FileIOPermission(FileIOPermissionAccess.AllAccess, tmpFolder).Assert();
+                try
+                {
+                    DeleteFolderContents();
+                }
+                finally
+                {
+                    CodeAccessPermission.RevertAssert();
+                }
+            }
+        }
+
+        private void DeleteFolderContents()
+        {
                 try
                 {
                     foreach (var item in Directory.EnumerateFiles(tmpFolder))
@@ -108,8 +125,6 @@ namespace RazorEngine.Compilation
                 catch (UnauthorizedAccessException)
                 {
                 }
-
-            }
         }
 
         /// <summary>

@@ -235,5 +235,39 @@ namespace Test.RazorEngine.Core.Roslyn
             data.DeleteAll();
             Assert.IsFalse(Directory.Exists(folder));
         }
+
+        /// <summary>
+        /// Roslyn compiles from memory only when that cannot escape a sandbox:
+        /// Debug is off, DisableTempFileLocking is off, and the domain is fully trusted.
+        /// </summary>
+        [Test]
+        public void Roslyn_CompilesInMemory_WhenSafe()
+        {
+            bool fullyTrusted;
+            try
+            {
+                fullyTrusted = AppDomain.CurrentDomain.IsFullyTrusted;
+            }
+            catch (System.Security.SecurityException)
+            {
+                fullyTrusted = false;
+            }
+            if (!fullyTrusted)
+                Assert.Ignore("In-memory compilation is disabled when the domain is not fully trusted.");
+
+            var cache = new DefaultCachingProvider(t => { });
+            RunTestHelper(service =>
+            {
+                Assert.AreEqual("hi", service.RunCompile("hi", "roslyn-mem", null, (object)null).Trim());
+            }, config =>
+            {
+                config.Debug = false;
+                config.DisableTempFileLocking = false;
+                config.CachingProvider = cache;
+            });
+            ICompiledTemplate compiled;
+            Assert.IsTrue(cache.TryRetrieveTemplate(new NameOnlyTemplateKey("roslyn-mem", ResolveType.Global, null), null, out compiled));
+            Assert.IsNull(compiled.CompilationData.TmpFolder);
+        }
     }
 }

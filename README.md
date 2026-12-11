@@ -20,6 +20,14 @@ Release Branch (`releases`)
 [![Build status](https://ci.appveyor.com/api/projects/status/39bi38wonhwolrgy/branch/releases?svg=true)](https://ci.appveyor.com/project/Antaris/razorengine/branch/releases)
 
 
+## Security
+
+`IsolatedRazorEngineService` is **not a security boundary**. [Code Access Security is not a sandbox Microsoft will defend](https://learn.microsoft.com/en-us/dotnet/framework/misc/code-access-security), and it is not enforced on .NET Core / .NET 5+ or on Mono by default.
+
+CVE-2021-46703 is mitigated in this tree (`RazorDynamicObject` no longer asserts an unrestricted permission set, and partial-trust code cannot use that path to compile a delegate). **The mitigation is not a full fix.** Do not render untrusted templates with RazorEngine. Prefer an out-of-process renderer running as a low-privilege user, or a non-code template language such as [Scriban](https://github.com/scriban/scriban) or [Fluid](https://github.com/sebastienros/fluid).
+
+Details, including the unload-only opt-in `allowFullyTrustedAppDomain`, are in [doc/Isolation.md](doc/Isolation.md).
+
 ## Quickstart
 
 First install the nuget package (>=3.5.0).

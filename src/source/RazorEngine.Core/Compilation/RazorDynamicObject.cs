@@ -56,9 +56,13 @@
             /// <param name="paramTypes">the type of the arguments of the member</param>
             /// <param name="result">the result of invoking the found member.</param>
             /// <returns>true if a member was found and invoked.</returns>
-            private bool TryFindInvokeMember(Type typeToSearch, string name, object[] args, Type[] paramTypes, out object result)
+            private static readonly BindingFlags PartialTrustFlags =
+                BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.FlattenHierarchy;
+
+            private bool TryFindInvokeMember(Type typeToSearch, string name, object[] args, Type[] paramTypes, bool partialTrust, out object result)
             {
-                var members = typeToSearch.GetMember(name, RazorDynamicObject.Flags);
+                var flags = partialTrust ? PartialTrustFlags : RazorDynamicObject.Flags;
+                var members = typeToSearch.GetMember(name, flags);
                 var found = false;
                 result = null;
                 foreach (var member in members)
@@ -66,6 +70,7 @@
                     var methodInfo = member as MethodInfo;
                     if (!found && methodInfo != null && RazorDynamicObject.CompatibleWith(methodInfo.GetParameters(), paramTypes))
                     {
+                        RejectSandboxEscape(methodInfo, partialTrust);
                         result = methodInfo.Invoke(_component, args);
                         found = true;
                         break;
@@ -73,16 +78,19 @@
                     var property = member as PropertyInfo;
                     if (!found && property != null)
                     {
-                        var setMethod = property.GetSetMethod(true);
+                        var nonPublic = !partialTrust;
+                        var setMethod = property.GetSetMethod(nonPublic);
                         if (setMethod != null && RazorDynamicObject.CompatibleWith(setMethod.GetParameters(), paramTypes))
                         {
+                            RejectSandboxEscape(setMethod, partialTrust);
                             result = setMethod.Invoke(_component, args);
                             found = true;
                             break;
                         }
-                        var getMethod = property.GetGetMethod(true);
+                        var getMethod = property.GetGetMethod(nonPublic);
                         if (getMethod != null && RazorDynamicObject.CompatibleWith(getMethod.GetParameters(), paramTypes))
                         {
+                            RejectSandboxEscape(getMethod, partialTrust);
                             result = getMethod.Invoke(_component, args);
                             found = true;
                             break;
@@ -90,6 +98,36 @@
                     }
                 }
                 return found;
+            }
+
+            /// <summary>
+            /// Expression.Compile / Delegate.CreateDelegate under an assert is the
+            /// CVE-2021-46703 escape. Partially trusted callers never reach those members.
+            /// </summary>
+            private static void RejectSandboxEscape(MethodInfo method, bool partialTrust)
+            {
+                if (!partialTrust || method == null)
+                    return;
+
+                var declaring = method.DeclaringType;
+                var ns = declaring == null ? null : declaring.Namespace;
+                bool expressionApi = ns != null &&
+                    (ns == "System.Linq.Expressions" || ns.StartsWith("System.Linq.Expressions.", StringComparison.Ordinal));
+                bool delegateApi = declaring != null && typeof(Delegate).IsAssignableFrom(declaring);
+                switch (method.Name)
+                {
+                    case "Compile":
+                    case "CompileToMethod":
+                    case "CreateDelegate":
+                    case "DynamicInvoke":
+                        delegateApi = true;
+                        break;
+                }
+                if (expressionApi || delegateApi)
+                {
+                    throw new SecurityException(
+                        "Partially trusted code cannot compile or invoke delegates through RazorDynamicObject. See doc/Isolation.md.");
+                }
             }
 
             /// <summary>
@@ -110,7 +148,87 @@
             [SecuritySafeCritical]
             public object GetResult(Invocation invocation)
             {
-                (new PermissionSet(PermissionState.Unrestricted)).Assert();
+                // Demand before any Assert. An assert would hide the caller's grant set.
+                bool callerIsFullyTrusted = HasUnrestrictedCallStack();
+
+                // Anonymous types need reflection over an internal compiler-generated type.
+                // MemberAccess covers that. An unrestricted assert let a partially trusted
+                // template call Expression.Compile() and run the delegate at full trust
+                // (CVE-2021-46703). This is a mitigation, not a guarantee: CAS is not a
+                // security boundary. See doc/Isolation.md.
+                new ReflectionPermission(ReflectionPermissionFlag.MemberAccess).Assert();
+                try
+                {
+                    if (!callerIsFullyTrusted)
+                        return GetResultFromPartialTrust(invocation);
+                    return GetResultFromFullTrust(invocation);
+                }
+                finally
+                {
+                    CodeAccessPermission.RevertAssert();
+                }
+            }
+
+            private static bool HasUnrestrictedCallStack()
+            {
+                try
+                {
+                    new PermissionSet(PermissionState.Unrestricted).Demand();
+                    return true;
+                }
+                catch (SecurityException)
+                {
+                    return false;
+                }
+            }
+
+            /// <summary>
+            /// Property and ordinary method access for sandboxed templates.
+            /// The DLR path is intentionally not used: it compiles call sites and would
+            /// run Expression.Compile under the member-access assert.
+            /// </summary>
+            private object GetResultFromPartialTrust(Invocation invocation)
+            {
+                switch (invocation.Kind)
+                {
+                    case InvocationKind.Get:
+                    case InvocationKind.Set:
+                    case InvocationKind.InvokeMember:
+                    case InvocationKind.InvokeMemberAction:
+                    case InvocationKind.InvokeMemberUnknown:
+                        break;
+                    default:
+                        throw new SecurityException(
+                            "Partially trusted code cannot perform this operation through RazorDynamicObject. See doc/Isolation.md.");
+                }
+
+                object result;
+                string name = invocation.Name == null ? null : invocation.Name.Name;
+                object[] args = invocation.Args ?? new object[0];
+                Type[] paramTypes = args.Select(o => o == null ? typeof(object) : o.GetType()).ToArray();
+                bool found = TryFindInvokeMember(_runtimeType, name, args, paramTypes, true, out result);
+                if (!found)
+                {
+                    foreach (var @interface in _runtimeType.GetInterfaces().Where(i => i.IsPublic))
+                    {
+                        if (TryFindInvokeMember(@interface, name, args, paramTypes, true, out result))
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                if (!found)
+                {
+                    if (_allowMissing)
+                        return RazorDynamicObject.Create(string.Empty, _allowMissing);
+                    throw new RuntimeBinderException("'" + name + "' was not found on '" + _runtimeType + "'.");
+                }
+                return WrapResult(result);
+            }
+
+            private object GetResultFromFullTrust(Invocation invocation)
+            {
                 object result = null;
                 string name = invocation.Name.Name;
                 object[] args = invocation.Args;
@@ -131,7 +249,6 @@
                     else
                     {
                         // First we try to resolve via DLR
-                        dynamic target = _component;
                         result = invocation.InvokeWithStoredArgs(_component);
                     }
                 }
@@ -174,12 +291,12 @@
                             {
                                 if (!found)
                                 {
-                                    if (!TryFindInvokeMember(_runtimeType, name, args, paramTypes, out result))
+                                    if (!TryFindInvokeMember(_runtimeType, name, args, paramTypes, false, out result))
                                     {
                                         // search all interfaces as well
                                         foreach (var @interface in _runtimeType.GetInterfaces().Where(i => i.IsPublic))
                                         {
-                                            if (TryFindInvokeMember(@interface, name, args, paramTypes, out result))
+                                            if (TryFindInvokeMember(@interface, name, args, paramTypes, false, out result))
                                             {
                                                 found = true;
                                                 break;
@@ -206,14 +323,14 @@
                         throw;
                     }
                 }
+                return WrapResult(result);
+            }
+
+            private object WrapResult(object result)
+            {
                 if (RazorDynamicObject.IsPrimitive(result))
-                {
                     return result;
-                }
-                else
-                {
-                    return RazorDynamicObject.Create(result, _disposables.Add, _allowMissing);
-                }
+                return RazorDynamicObject.Create(result, _disposables.Add, _allowMissing);
             }
 
             protected override void Dispose(bool disposing)
@@ -362,6 +479,10 @@
         /// <returns>the wrapped object.</returns>
         public static object Create(object wrapped, bool allowMissingMembers = false)
         {
+            // CVE-2021-46703: a partially trusted template must not wrap an object it
+            // controls (the published sample wraps Expression<Action> and calls Compile).
+            // Hosts and the engine call this before the template runs, on a full-trust stack.
+            new PermissionSet(PermissionState.Unrestricted).Demand();
             return Create(wrapped, r => { }, allowMissingMembers);
         }
 

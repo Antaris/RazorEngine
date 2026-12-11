@@ -57,7 +57,8 @@ namespace RazorEngine
                     {
                         if (_isolatedService == null)
                         {
-                            _isolatedService = IsolatedRazorEngineService.Create();
+                            // Unload-only isolation. The default domain is fully trusted and is not a sandbox.
+                            _isolatedService = IsolatedRazorEngineService.Create(allowFullyTrustedAppDomain: true);
                         }
                     }
                 }

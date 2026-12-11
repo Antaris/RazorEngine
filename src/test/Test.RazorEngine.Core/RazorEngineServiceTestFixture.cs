@@ -1105,5 +1105,184 @@ else {
 
             }, config => config.AllowMissingPropertiesOnDynamic = true);
         }
+
+        /// <summary>
+        /// Rename notifications must combine the watch root with the relative name.
+        /// IncludeSubdirectories reports names such as "sub/file", so using the file's
+        /// own directory would duplicate that segment.
+        /// </summary>
+        [Test]
+        public void WatchingResolvePathTemplateManager_RenameNotification_DoesNotDuplicateSubdirectory()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "razor-watch-root");
+            var relative = Path.Combine("sub", "file.cshtml");
+            var args = WatchingResolvePathTemplateManager.CreateRenameNotification(root, WatcherChangeTypes.Created, relative);
+            Assert.AreEqual(Path.GetFullPath(Path.Combine(root, relative)), Path.GetFullPath(args.FullPath));
+            Assert.IsFalse(args.FullPath.IndexOf(Path.Combine("sub", "sub"), StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        private static int CountGeneratedTemplateAssemblies()
+        {
+            // In-memory CodeDom assemblies do not use the template namespace as their name.
+            var ns = CompilerServiceBase.DynamicTemplateNamespace;
+            int count = 0;
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type[] types;
+                try
+                {
+                    types = assembly.GetTypes();
+                }
+                catch (ReflectionTypeLoadException ex)
+                {
+                    types = ex.Types;
+                }
+                catch (Exception)
+                {
+                    continue;
+                }
+                if (types != null && types.Any(t => t != null && t.Namespace == ns))
+                    count++;
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Concurrent cache misses for one key compile once. A failed compile is not cached.
+        /// </summary>
+        [Test, NonParallelizable]
+        public void RazorEngineService_ConcurrentCompile_DedupesAndDoesNotPoisonCache()
+        {
+            var cache = new DefaultCachingProvider(t => { });
+            RunTestHelper(service =>
+            {
+                const string broken = "@{ int x = ; }";
+                Assert.Throws<TemplateCompilationException>(() =>
+                    service.RunCompile(broken, "recover", null, (object)null));
+                Assert.IsFalse(service.IsTemplateCached(service.GetKey("recover"), null),
+                    "A failed compile must not be cached.");
+                Assert.Throws<TemplateCompilationException>(() =>
+                    service.RunCompile(broken, "recover", null, (object)null));
+                Assert.AreEqual("ok", service.RunCompile("ok", "other-key", null, (object)null).Trim());
+
+                int before = CountGeneratedTemplateAssemblies();
+                const int threads = 32;
+                var barrier = new Barrier(threads);
+                var errors = new ConcurrentBag<Exception>();
+                var results = new ConcurrentBag<string>();
+                var workers = new Thread[threads];
+                for (int i = 0; i < threads; i++)
+                {
+                    workers[i] = new Thread(() =>
+                    {
+                        try
+                        {
+                            barrier.SignalAndWait();
+                            results.Add(service.RunCompile("Hello @Model.Name", "same", null, new { Name = "World" }));
+                        }
+                        catch (Exception ex)
+                        {
+                            errors.Add(ex);
+                        }
+                    });
+                    workers[i].IsBackground = true;
+                    workers[i].Start();
+                }
+                foreach (var worker in workers)
+                    worker.Join();
+
+                Assert.IsEmpty(errors, errors.Count == 0 ? string.Empty : errors.First().ToString());
+                Assert.AreEqual(threads, results.Count);
+                foreach (var result in results)
+                    Assert.AreEqual("Hello World", result.Trim());
+                Assert.AreEqual(1, CountGeneratedTemplateAssemblies() - before, "Concurrent misses compiled more than once.");
+
+                var origin = ((DynamicWrapperService)service).Origin as RazorEngineService;
+                Assert.IsNotNull(origin);
+                Assert.AreEqual(0, origin.CompilationGateCount, "Compilation gates should be removed after use.");
+            }, config =>
+            {
+                config.Debug = false;
+                config.DisableTempFileLocking = false;
+                config.CachingProvider = cache;
+            });
+        }
+
+        /// <summary>
+        /// null and dynamic models share one cache slot, so they must share one gate.
+        /// </summary>
+        [Test, NonParallelizable]
+        public void RazorEngineService_ConcurrentCompile_NullAndDynamicShareOneGate()
+        {
+            RunTestHelper(service =>
+            {
+                int before = CountGeneratedTemplateAssemblies();
+                const int half = 8;
+                var barrier = new Barrier(half * 2);
+                var errors = new ConcurrentBag<Exception>();
+                var workers = new Thread[half * 2];
+                for (int i = 0; i < workers.Length; i++)
+                {
+                    bool asDynamic = i >= half;
+                    workers[i] = new Thread(() =>
+                    {
+                        try
+                        {
+                            barrier.SignalAndWait();
+                            Type modelType = asDynamic ? typeof(System.Dynamic.ExpandoObject) : null;
+                            service.RunCompile("shared", "shared-key", modelType, (object)null);
+                        }
+                        catch (Exception ex)
+                        {
+                            errors.Add(ex);
+                        }
+                    });
+                    workers[i].IsBackground = true;
+                    workers[i].Start();
+                }
+                foreach (var worker in workers)
+                    worker.Join();
+                Assert.IsEmpty(errors, errors.Count == 0 ? string.Empty : errors.First().ToString());
+                Assert.AreEqual(1, CountGeneratedTemplateAssemblies() - before);
+            }, config =>
+            {
+                config.Debug = false;
+                config.CachingProvider = new DefaultCachingProvider(t => { });
+            });
+        }
+
+        /// <summary>
+        /// Fully trusted domains compile without a temp folder when debugging and
+        /// DisableTempFileLocking are off. Partial trust keeps the file path.
+        /// </summary>
+        [Test]
+        public void RazorEngineService_CompilesInMemory_WhenSafe()
+        {
+            bool fullyTrusted;
+            try
+            {
+                fullyTrusted = AppDomain.CurrentDomain.IsFullyTrusted;
+            }
+            catch (System.Security.SecurityException)
+            {
+                fullyTrusted = false;
+            }
+            if (!fullyTrusted)
+                Assert.Ignore("In-memory compilation is disabled when the domain is not fully trusted.");
+
+            var cache = new DefaultCachingProvider(t => { });
+            RunTestHelper(service =>
+            {
+                Assert.AreEqual("hi", service.RunCompile("hi", "memkey", null, (object)null).Trim());
+            }, config =>
+            {
+                config.Debug = false;
+                config.DisableTempFileLocking = false;
+                config.CachingProvider = cache;
+            });
+            ICompiledTemplate compiled;
+            Assert.IsTrue(cache.TryRetrieveTemplate(new NameOnlyTemplateKey("memkey", ResolveType.Global, null), null, out compiled));
+            Assert.IsNull(compiled.CompilationData.TmpFolder);
+        }
     }
 }

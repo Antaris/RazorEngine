@@ -21,7 +21,8 @@
     using Inspectors;
     using Templating;
     using RazorEngine.Compilation.ReferenceResolver;
-    using System.Security;
+    using System.Reflection;
+using System.Security;
 
     /// <summary>
     /// Provides a base implementation of a compiler service.
@@ -111,6 +112,38 @@
         /// to prevent files from being locked.
         /// </summary>
         public bool DisableTempFileLocking { get; set; }
+
+        /// <summary>
+        /// True when the template assembly may be emitted and loaded from memory.
+        /// <see cref="Assembly.Load(byte[])"/> marks the assembly fully trusted, so memory
+        /// loads are refused in a partial-trust domain (an <c>IsolatedRazorEngineService</c> sandbox).
+        /// <see cref="Debug"/> keeps files so source and PDBs exist. <see cref="DisableTempFileLocking"/>
+        /// keeps the file-based load path because that flag only means anything for files.
+        /// </summary>
+        protected bool UseInMemoryCompilation
+        {
+            get
+            {
+                if (Debug || DisableTempFileLocking)
+                    return false;
+                return CurrentDomainIsFullyTrusted();
+            }
+        }
+
+        /// <summary>
+        /// False when this domain is partial trust, or when the trust query itself is denied.
+        /// </summary>
+        protected static bool CurrentDomainIsFullyTrusted()
+        {
+            try
+            {
+                return AppDomain.CurrentDomain.IsFullyTrusted;
+            }
+            catch (SecurityException)
+            {
+                return false;
+            }
+        }
 
         /// <summary>
         /// Gets the markup parser.

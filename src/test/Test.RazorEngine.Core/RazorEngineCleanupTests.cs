@@ -33,6 +33,9 @@ namespace Test.RazorEngine
                 Assert.AreEqual("test", result);
             }, config =>
             {
+                // Debug keeps the file-based compiler path. This test checks that the
+                // temp folder exists and is removed when the AppDomain is unloaded.
+                config.Debug = true;
                 config.CachingProvider = cache;
             });
             ICompiledTemplate compiledTemplate;

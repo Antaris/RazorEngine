@@ -341,7 +341,7 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         [Test]
         public void IsolatedRazorEngineService_CanParseSimpleTemplate_WithNoModel()
         {
-            using (var service = IsolatedRazorEngineService.Create())
+            using (var service = IsolatedRazorEngineService.Create(allowFullyTrustedAppDomain: true))
             {
                 const string template = "<h1>Hello World</h1>";
                 const string expected = template;
@@ -451,7 +451,7 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         [Test]
         public void IsolatedRazorEngineService_CanParseSimpleTemplate_WithComplexSerializableModel()
         {
-            using (var service = IsolatedRazorEngineService.Create())
+            using (var service = IsolatedRazorEngineService.Create(allowFullyTrustedAppDomain: true))
             {
                 const string template = "<h1>Hello @Model.Forename</h1>";
                 const string expected = "<h1>Hello Matt</h1>";
@@ -469,7 +469,7 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         [Test]
         public void IsolatedRazorEngineService_CannotParseSimpleTemplate_WithComplexNonSerializableModel()
         {
-            using (var service = IsolatedRazorEngineService.Create())
+            using (var service = IsolatedRazorEngineService.Create(allowFullyTrustedAppDomain: true))
             {
                 const string template = "<h1>Animal Type: @Model.Type</h1>";
 
@@ -487,7 +487,7 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         [Test]
         public void IsolatedRazorEngineService_ParseSimpleTemplate_WithAnonymousModel()
         {
-            using (var service = IsolatedRazorEngineService.Create())
+            using (var service = IsolatedRazorEngineService.Create(allowFullyTrustedAppDomain: true))
             {
                 const string template = "<h1>Animal Type: @Model.Type</h1>";
                 const string expected = "<h1>Animal Type: Cat</h1>";
@@ -528,7 +528,7 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         [Test]
         public void IsolatedRazorEngineService_ParseSimpleTemplate_WithExpandoModel()
         {
-            using (var service = IsolatedRazorEngineService.Create())
+            using (var service = IsolatedRazorEngineService.Create(allowFullyTrustedAppDomain: true))
             {
                 const string template = "<h1>Animal Type: @Model.Type</h1>";
                 const string expected = "<h1>Animal Type: Cat</h1>";
@@ -552,7 +552,7 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
         [Test]
         public void IsolatedRazorEngineService_CannotParseSimpleTemplate_WithDynamicModel()
         {
-            using (var service = IsolatedRazorEngineService.Create())
+            using (var service = IsolatedRazorEngineService.Create(allowFullyTrustedAppDomain: true))
             {
                 const string template = "<h1>Animal Type: @Model.Type</h1>";
                 const string expected = "<h1>Animal Type: Cat</h1>";
@@ -715,6 +715,88 @@ File.WriteAllText(""$file$"", ""BAD DATA"");
                 string result = service.RunCompile(template, "test");
 
                 Assert.That(result == expected, "Result does not match expected: " + result);
+            }
+        }
+
+        /// <summary>
+        /// Default Create() must not pretend a fully trusted domain, or a runtime that
+        /// does not enforce CAS, is a sandbox.
+        /// </summary>
+        [Test]
+        public void IsolatedRazorEngineService_Create_RefusesWhenSandboxIsNotEnforced()
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() => IsolatedRazorEngineService.Create());
+            var message = ex.Message ?? string.Empty;
+            bool explains =
+                message.IndexOf("fully trusted", StringComparison.OrdinalIgnoreCase) >= 0
+                || message.IndexOf("Code Access Security", StringComparison.OrdinalIgnoreCase) >= 0;
+            Assert.IsTrue(explains, "Refusal should explain why there is no sandbox: " + message);
+        }
+
+        /// <summary>
+        /// Unload-only isolation stays available when the caller opts in.
+        /// </summary>
+        [Test]
+        public void IsolatedRazorEngineService_AllowFullyTrusted_RunsTrustedTemplate()
+        {
+            using (var service = IsolatedRazorEngineService.Create(allowFullyTrustedAppDomain: true))
+            {
+                Assert.AreEqual("ok", service.RunCompile("ok", "trusted-unload").Trim());
+            }
+        }
+
+        /// <summary>
+        /// A domain the caller created must not be unloaded when startup is refused.
+        /// </summary>
+        [Test]
+        public void IsolatedRazorEngineService_DoesNotUnloadCallerSuppliedDomain()
+        {
+            var domain = AppDomain.CreateDomain("caller-owned-razor-domain");
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() =>
+                    IsolatedRazorEngineService.Create(() => domain));
+                Assert.AreEqual("caller-owned-razor-domain", domain.FriendlyName);
+            }
+            finally
+            {
+                AppDomain.Unload(domain);
+            }
+        }
+
+        /// <summary>
+        /// Regression for CVE-2021-46703 / issue #585. The sample wraps an expression,
+        /// compiles it through RazorDynamicObject, and writes a file. That must not succeed
+        /// inside a partial-trust domain. This is a mitigation check, not proof that CAS
+        /// contains every template.
+        /// </summary>
+        [Test]
+        public void IsolatedRazorEngineService_BadTemplate_CannotEscapeSandbox_ViaRazorDynamicObject()
+        {
+            string file = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            try
+            {
+                using (var service = IsolatedRazorEngineService.Create(SandboxCreator))
+                {
+                    string template = @"
+@using System.IO
+@using System.Linq.Expressions
+@using RC = RazorEngine.Compilation
+@{
+    Expression<System.Action> exp = () => File.WriteAllText(""$file$"", ""BAD DATA"");
+    dynamic d = (RC.RazorDynamicObject)RC.RazorDynamicObject.Create(exp);
+    System.Action a = d.Compile();
+    a();
+}".Replace("$file$", file.Replace("\\", "\\\\"));
+
+                    Assert.Catch(() => service.RunCompile(template, "cve-2021-46703"));
+                    Assert.IsFalse(File.Exists(file), "Template wrote a file from the sandbox (CVE-2021-46703).");
+                }
+            }
+            finally
+            {
+                if (File.Exists(file))
+                    File.Delete(file);
             }
         }
 

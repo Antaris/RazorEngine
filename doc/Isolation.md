@@ -1,11 +1,36 @@
 
 # RazorEngine Isolation API
 
-RazorEngine provides an additional layer of security by allowing you to run the generated code within an secured sandbox.
-All you need to do is use `IsolatedRazorEngineService.Create` instead of `RazorEngineService.Create`. 
-This will immediately switch the compilation and execution to another AppDomain.
-However this new AppDomain still has no permission restrictions so what you want to do is provide either your own IAppDomainFactory 
-or use the Func<AppDomain> overloads of `IsolatedRazorEngineService.Create`:
+**Do not rely on `IsolatedRazorEngineService` to run untrusted templates.**
+
+[Code Access Security is not a security boundary](https://learn.microsoft.com/en-us/dotnet/framework/misc/code-access-security). Microsoft deprecated it, does not enforce it on .NET Core / .NET 5+, and no longer treats it as a sandbox they will patch. Mono does not enforce it unless it was explicitly turned on. A partial-trust `AppDomain` can be escaped.
+
+CVE-2021-46703 ([NVD](https://nvd.nist.gov/vuln/detail/CVE-2021-46703), [issue #585](https://github.com/Antaris/RazorEngine/issues/585)) is one such escape: a template could call public `RazorDynamicObject.Create(...)`, and `MarshalWrapper.GetResult` asserted an unrestricted `PermissionSet`, so the template could `Expression.Compile()` a delegate that ran with full trust. Current code narrows that assert to reflection member access and rejects the call from partial trust. **That is a mitigation, not a fix.** Other full-trust entry points remain, including `TypeLoader.CreateInstance` (it asserts unrestricted while compiling a constructor delegate, and a template can call it). Do not treat the mitigation as making isolation safe.
+
+For untrusted templates, render **out of process** as a low-privilege operating-system user, or use a template language that does not compile to executable code ([Scriban](https://github.com/scriban/scriban), [Fluid](https://github.com/sebastienros/fluid)).
+
+## What isolation actually does
+
+`IsolatedRazorEngineService` runs compilation and execution in another `AppDomain`. That is useful for unloading generated assemblies. It is not, by itself, a sandbox.
+
+`Create()` with no arguments now **fails closed**:
+
+- if this runtime does not enforce Code Access Security, or
+- if the domain is fully trusted (`AppDomain.IsFullyTrusted`).
+
+On .NET Framework, `SecurityManager.SecurityEnabled` is always true, so that property alone cannot tell a sandbox from a normal domain. The fully-trusted check is what matters there.
+
+Legitimate unload-only use (you trust the templates and only want a domain you can unload) opts in:
+
+```csharp
+var service = IsolatedRazorEngineService.Create(allowFullyTrustedAppDomain: true);
+```
+
+`Engine.IsolatedRazor` uses that opt-in. It is not a sandbox.
+
+A caller-supplied domain that fails these checks is **not** unloaded. Only a domain this service created is unloaded when startup is refused.
+
+To attempt a partial-trust domain, pass your own `IAppDomainFactory` or a `Func<AppDomain>`:
 
 ```csharp
 public static AppDomain SandboxCreator()
