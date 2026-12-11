@@ -1,6 +1,7 @@
 ﻿using RazorEngine.Configuration;
 using RazorEngine.Text;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.Contracts;
 using System.Linq;
@@ -25,6 +26,14 @@ namespace RazorEngine.Templating
         private readonly ITemplateServiceConfiguration _config;
         //private readonly RazorEngineCore _core;
         private readonly RazorEngineCore _core_with_cache;
+
+        /// <summary>
+        /// One gate per template key and normalised model type so concurrent cache misses
+        /// compile that template once. Gates are removed after the compile so the map
+        /// does not grow with every distinct key. This does not by itself fix issue #418.
+        /// </summary>
+        private readonly ConcurrentDictionary<CompilationGateKey, object> _compilationGates =
+            new ConcurrentDictionary<CompilationGateKey, object>();
 
         private bool disposed;
         #endregion
@@ -80,7 +89,7 @@ namespace RazorEngine.Templating
         /// <returns></returns>
         public static IRazorEngineService Create(ITemplateServiceConfiguration config)
         {
-            return new DynamicWrapperService(new RazorEngineService(config), false, config.AllowMissingPropertiesOnDynamic);
+            return new DynamicWrapperService(new RazorEngineService(config), config.AllowMissingPropertiesOnDynamic);
         }
         #endregion
 
@@ -196,19 +205,82 @@ namespace RazorEngine.Templating
         internal ICompiledTemplate GetCompiledTemplate(ITemplateKey key, Type modelType, bool compileOnCacheMiss)
         {
             ICompiledTemplate template;
+            if (_config.CachingProvider.TryRetrieveTemplate(key, modelType, out template))
+                return template;
 
-            if (!_config.CachingProvider.TryRetrieveTemplate(key, modelType, out template))
+            if (!compileOnCacheMiss)
+                throw new InvalidOperationException("No template exists with key '" + key.GetUniqueKeyString() + "'");
+
+            // Same normalisation as the cache: null and IDynamicMetaObjectProvider share one slot.
+            var gateKey = new CompilationGateKey(key, modelType);
+            var gate = _compilationGates.GetOrAdd(gateKey, _ => new object());
+            lock (gate)
             {
-                if (compileOnCacheMiss)
+                try
                 {
-                    template = CompileAndCacheInternal(key, modelType);
+                    ICompiledTemplate cached;
+                    if (_config.CachingProvider.TryRetrieveTemplate(key, modelType, out cached))
+                        return cached;
+
+                    // A failed compile throws and is not cached, so a later attempt can succeed.
+                    return CompileAndCacheInternal(key, modelType);
                 }
-                else
+                finally
                 {
-                    throw new InvalidOperationException("No template exists with key '" + key.GetUniqueKeyString() + "'");
+                    object current;
+                    if (_compilationGates.TryGetValue(gateKey, out current) && ReferenceEquals(current, gate))
+                    {
+                        object removed;
+                        _compilationGates.TryRemove(gateKey, out removed);
+                    }
                 }
             }
-            return template;
+        }
+
+        /// <summary>
+        /// Number of compilation gates still held. Used by tests to check the map is pruned.
+        /// </summary>
+        internal int CompilationGateCount
+        {
+            get { return _compilationGates.Count; }
+        }
+
+        /// <summary>
+        /// Cache and gate identity for a template. Model types are normalised with
+        /// <see cref="InvalidatingCachingProvider.GetModelTypeKey"/> so a gate cannot
+        /// diverge from the cache slot (null and dynamic used to).
+        /// </summary>
+        private struct CompilationGateKey : IEquatable<CompilationGateKey>
+        {
+            private readonly string _templateKey;
+            private readonly Type _modelTypeKey;
+
+            public CompilationGateKey(ITemplateKey key, Type modelType)
+            {
+                _templateKey = key == null ? string.Empty : key.GetUniqueKeyString();
+                _modelTypeKey = InvalidatingCachingProvider.GetModelTypeKey(modelType);
+            }
+
+            public bool Equals(CompilationGateKey other)
+            {
+                return string.Equals(_templateKey, other._templateKey, StringComparison.Ordinal)
+                    && _modelTypeKey == other._modelTypeKey;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is CompilationGateKey && Equals((CompilationGateKey)obj);
+            }
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int hash = _templateKey == null ? 0 : _templateKey.GetHashCode();
+                    hash = (hash * 397) ^ (_modelTypeKey == null ? 0 : _modelTypeKey.GetHashCode());
+                    return hash;
+                }
+            }
         }
 
         /// <summary>

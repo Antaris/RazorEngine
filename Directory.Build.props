@@ -23,7 +23,7 @@
     <PackageProjectUrl>https://github.com/Antaris/RazorEngine</PackageProjectUrl>
     <RepositoryUrl>https://github.com/Antaris/RazorEngine</RepositoryUrl>
     <PackageLicenseFile>LICENSE.md</PackageLicenseFile>
-    <MinVerMinimumMajorMinor>4.6</MinVerMinimumMajorMinor>
+    <MinVerMinimumMajorMinor>5.0</MinVerMinimumMajorMinor>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />

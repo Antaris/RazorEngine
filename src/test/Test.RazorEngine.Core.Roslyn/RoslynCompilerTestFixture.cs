@@ -181,6 +181,9 @@ namespace Test.RazorEngine.Core.Roslyn
         [Test]
         public void Roslyn_GetInformativeRuntimeErrorMessage()
         {
+            if (Type.GetType("Mono.Runtime") != null)
+                Assert.Ignore("Mono stack traces do not include portable PDB source paths for generated templates.");
+
             RunTestHelper(service =>
             {
                 const string template = "@foreach (var i in Model.Unknown) { @i }";
@@ -209,7 +212,8 @@ namespace Test.RazorEngine.Core.Roslyn
         }
 
         /// <summary>
-        /// Tests whether we can delete tempfiles when DisableTempFileLocking is true.
+        /// DisableTempFileLocking does not select a file path. With Debug off Roslyn
+        /// compiles in memory, so there is no temp folder to lock or delete.
         /// </summary>
         [Test]
         public void Roslyn_TestDisableTempFileLocking()
@@ -230,10 +234,49 @@ namespace Test.RazorEngine.Core.Roslyn
             ICompiledTemplate compiledTemplate;
             Assert.IsTrue(cache.TryRetrieveTemplate(new NameOnlyTemplateKey("key", ResolveType.Global, null), null, out compiledTemplate));
             var data = compiledTemplate.CompilationData;
-            var folder = data.TmpFolder;
-            Assert.IsTrue(Directory.Exists(folder));
+            Assert.IsNull(data.TmpFolder);
             data.DeleteAll();
-            Assert.IsFalse(Directory.Exists(folder));
+        }
+
+        /// <summary>
+        /// Roslyn compiles from memory when Debug is off.
+        /// </summary>
+        [Test]
+        public void Roslyn_CompilesInMemory_WhenNotDebugging()
+        {
+            var cache = new DefaultCachingProvider(t => { });
+            RunTestHelper(service =>
+            {
+                Assert.AreEqual("hi", service.RunCompile("hi", "roslyn-mem", null, (object)null).Trim());
+            }, config =>
+            {
+                config.Debug = false;
+                config.DisableTempFileLocking = false;
+                config.CachingProvider = cache;
+            });
+            ICompiledTemplate compiled;
+            Assert.IsTrue(cache.TryRetrieveTemplate(new NameOnlyTemplateKey("roslyn-mem", ResolveType.Global, null), null, out compiled));
+            Assert.IsNull(compiled.CompilationData.TmpFolder);
+        }
+
+        /// <summary>
+        /// Debug keeps the generated assembly on disk.
+        /// </summary>
+        [Test]
+        public void Roslyn_Debug_KeepsTempFolder()
+        {
+            var cache = new DefaultCachingProvider(t => { });
+            RunTestHelper(service =>
+            {
+                Assert.AreEqual("hi", service.RunCompile("hi", "roslyn-debug", null, (object)null).Trim());
+            }, config =>
+            {
+                config.Debug = true;
+                config.CachingProvider = cache;
+            });
+            ICompiledTemplate compiled;
+            Assert.IsTrue(cache.TryRetrieveTemplate(new NameOnlyTemplateKey("roslyn-debug", ResolveType.Global, null), null, out compiled));
+            Assert.IsTrue(Directory.Exists(compiled.CompilationData.TmpFolder));
         }
     }
 }

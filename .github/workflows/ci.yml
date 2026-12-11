@@ -1,15 +1,10 @@
-# CI for RazorEngine: restore, build and pack on windows-latest AND ubuntu-latest;
-# tests only on windows-latest.
+# CI for RazorEngine: restore, build, test and pack on windows-latest AND ubuntu-latest.
 # Modelled on IngeniumSE/GuestLineSDK's main.yml (full history for MinVer), but with
 # plain dotnet commands and on pull requests as well.
 #
 # The only target is net451 (Razor 4). The 3.x line (net40/net45) is out of scope.
-#
-# Why tests are Windows-only: the IsolatedRazorEngineService / CAS sandbox tests need
-# full .NET Framework (Mono does not implement CAS), and `dotnet test` under Mono failed
-# because the NUnit adapter loads assemblies that RazorEngine then passes to the template
-# compiler. The Linux leg only proves that net451 still builds and packs off Windows
-# (via Microsoft.NETFramework.ReferenceAssemblies).
+# IsolatedRazorEngineService is gone, so the suite no longer depends on Code Access Security.
+# Linux runs the same tests on Mono.
 name: CI
 
 on:
@@ -32,6 +27,9 @@ defaults:
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
+  # Mono reads this when the process starts. Setting it inside a test is too late
+  # for FileSystemWatcher. Windows ignores the variable.
+  MONO_MANAGED_WATCHER: enabled
 
 jobs:
   build:
@@ -55,6 +53,10 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
+      - name: Install Mono
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mono-devel
+
       - name: Restore
         run: dotnet restore RazorEngine.Core.sln
 
@@ -76,21 +78,16 @@ jobs:
           if ($token -ne '9ee697374c7e744a') { throw "$dll is not signed with the RazorEngine key (token '$token')" }
           "Signed: $dll token=$token version=$($name.Version)"
 
-      - name: Test (Windows only)
-        if: runner.os == 'Windows'
+      - name: Test
         run: |
           dotnet test RazorEngine.Core.sln -c Release --no-build `
             --logger trx --results-directory TestResults
-          # If dotnet test (VSTest + NUnit3TestAdapter) breaks template compilation on Windows the way
-          # it did on Mono, use the NUnit console runner instead:
-          #   dotnet tool install --tool-path .tools NUnit.ConsoleRunner --version 3.16.3
-          #   .tools\nunit3-console.exe <test dll> --result=TestResults\...xml
 
-      - name: Upload test results (Windows only)
-        if: runner.os == 'Windows' && !cancelled()
+      - name: Upload test results
+        if: !cancelled()
         uses: actions/upload-artifact@v7.0.2 # cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: test-results-windows
+          name: test-results-${{ runner.os }}
           path: TestResults
           if-no-files-found: ignore
 
