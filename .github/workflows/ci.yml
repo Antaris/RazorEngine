@@ -1,0 +1,116 @@
+# CI for RazorEngine: restore, build and pack on windows-latest AND ubuntu-latest;
+# tests only on windows-latest.
+# Modelled on IngeniumSE/GuestLineSDK's main.yml (full history for MinVer), but with
+# plain dotnet commands and on pull requests as well.
+#
+# The only target is net451 (Razor 4). The 3.x line (net40/net45) is out of scope.
+#
+# Why tests are Windows-only: the IsolatedRazorEngineService / CAS sandbox tests need
+# full .NET Framework (Mono does not implement CAS), and `dotnet test` under Mono failed
+# because the NUnit adapter loads assemblies that RazorEngine then passes to the template
+# compiler. The Linux leg only proves that net451 still builds and packs off Windows
+# (via Microsoft.NETFramework.ReferenceAssemblies).
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh # available on both windows-latest and ubuntu-latest
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1 # 3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0 # MinVer needs full history and tags
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v6.1.0 # 0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore RazorEngine.Core.sln
+
+      - name: Build
+        run: dotnet build RazorEngine.Core.sln -c Release --no-restore
+
+      - name: Show version computed by MinVer
+        run: |
+          $v = (dotnet msbuild src/source/RazorEngine.Core/RazorEngine.Core.csproj -nologo -t:MinVer -getProperty:MinVerVersion).Trim()
+          if (-not $v) { throw 'MinVer did not return a version' }
+          "MinVer version: $v" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Check strong-name signing
+        run: |
+          $dll = 'src/source/RazorEngine.Core/bin/Release/net451/RazorEngine.dll'
+          if (-not (Test-Path $dll)) { throw "No RazorEngine.dll found at $dll" }
+          $name = [System.Reflection.AssemblyName]::GetAssemblyName((Resolve-Path $dll).Path)
+          $token = ($name.GetPublicKeyToken() | ForEach-Object { $_.ToString('x2') }) -join ''
+          if ($token -ne '9ee697374c7e744a') { throw "$dll is not signed with the RazorEngine key (token '$token')" }
+          "Signed: $dll token=$token version=$($name.Version)"
+
+      - name: Test (Windows only)
+        if: runner.os == 'Windows'
+        run: |
+          dotnet test RazorEngine.Core.sln -c Release --no-build `
+            --logger trx --results-directory TestResults
+          # If dotnet test (VSTest + NUnit3TestAdapter) breaks template compilation on Windows the way
+          # it did on Mono, use the NUnit console runner instead:
+          #   dotnet tool install --tool-path .tools NUnit.ConsoleRunner --version 3.16.3
+          #   .tools\nunit3-console.exe <test dll> --result=TestResults\...xml
+
+      - name: Upload test results (Windows only)
+        if: runner.os == 'Windows' && !cancelled()
+        uses: actions/upload-artifact@v7.0.2 # cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: test-results-windows
+          path: TestResults
+          if-no-files-found: ignore
+
+      - name: Pack
+        run: dotnet pack src/source/RazorEngine.Core/RazorEngine.Core.csproj -c Release --no-build -o artifacts
+
+      - name: Check package contents
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $pkgs = @(Get-ChildItem artifacts/*.nupkg)
+          if ($pkgs.Count -ne 1) { throw "Expected exactly one package, found $($pkgs.Count)" }
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($pkgs[0].FullName)
+          try { $libs = @($zip.Entries | Where-Object { $_.FullName -like 'lib/*' } | ForEach-Object { $_.FullName }) }
+          finally { $zip.Dispose() }
+          $libs | ForEach-Object { "  $_" }
+          if (@($libs | Where-Object { $_ -notlike 'lib/net451/*' }).Count -gt 0) { throw 'Package contains libraries outside lib/net451' }
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v7.0.2 # cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: nupkg-${{ runner.os }} # per-OS names avoid collisions between legs
+          path: artifacts/*.nupkg
+          if-no-files-found: error

@@ -1,0 +1,38 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)src/RazorEngine.snk</AssemblyOriginatorKeyFile>
+    <Company>RazorEngine</Company>
+    <Product>RazorEngine</Product>
+    <Copyright>RazorEngine Copyright © RazorEngine Project 2011-2026</Copyright>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <GenerateAssemblyTitleAttribute>false</GenerateAssemblyTitleAttribute>
+    <GenerateAssemblyDescriptionAttribute>false</GenerateAssemblyDescriptionAttribute>
+    <!-- MinVer sets InformationalVersion. Don't let the SDK append +commit on top. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- net451 is out of support. Reference assemblies come from the package below. -->
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <!-- Keep old-style behaviour: don't fail on missing XML doc comments -->
+    <NoWarn>$(NoWarn);CS1591;CS1573;CS1572;CS1574;CS1580;CS1584;CS1658</NoWarn>
+    <Authors>Matthew Abbott, Ben Dornis, Matthias Dittrich</Authors>
+    <Description>RazorEngine - A Templating Engine based on the Razor parser.</Description>
+    <PackageSummary>Simple templating using Razor syntax.</PackageSummary>
+    <PackageTags>C# razor template engine programming</PackageTags>
+    <PackageProjectUrl>https://github.com/Antaris/RazorEngine</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Antaris/RazorEngine</RepositoryUrl>
+    <PackageLicenseFile>LICENSE.md</PackageLicenseFile>
+    <MinVerMinimumMajorMinor>4.6</MinVerMinimumMajorMinor>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="MinVer" Version="7.0.0" PrivateAssets="all" />
+  </ItemGroup>
+  <!-- Match the historical scheme: AssemblyVersion follows the release (3.10.0 / 4.5.1), not MinVer's {major}.0.0.0 -->
+  <Target Name="RazorEngineAssemblyVersion" AfterTargets="MinVer">
+    <PropertyGroup>
+      <AssemblyVersion>$(MinVerMajor).$(MinVerMinor).$(MinVerPatch).0</AssemblyVersion>
+    </PropertyGroup>
+  </Target>
+</Project>

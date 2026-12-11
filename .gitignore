@@ -174,10 +174,10 @@ $RECYCLE.BIN/
 .fake/*
 
 # NuGet Packages Directory
-packages/*
-!packages/Yaaf.AdvancedBuilding
-packages/Yaaf.AdvancedBuilding/*
-!packages/Yaaf.AdvancedBuilding/content
+packages/
+
+# dotnet pack / CI output
+artifacts/
 
 gh-pages/
 
