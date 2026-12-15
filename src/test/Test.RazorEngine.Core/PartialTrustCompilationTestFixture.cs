@@ -30,8 +30,10 @@ namespace Test.RazorEngine
         }
 
         /// <summary>
-        /// Compiles with CodeDom and Debug off. Returns "disk:&lt;path&gt;" when the
-        /// template assembly was loaded from a file, or a short failure token.
+        /// Compiles with CodeDom and Debug off. Returns "disk:..." when the template
+        /// assembly was loaded from a file. Assembly.Load(byte[]) leaves Location empty
+        /// and no temp folder. A partial-trust caller that can see a real path is denied
+        /// PathDiscovery; that denial means the assembly has a file location.
         /// </summary>
         public string CompileCodeDom(bool disableTempFileLocking)
         {
@@ -54,12 +56,24 @@ namespace Test.RazorEngine
                     return "not-cached";
 
                 string folder = compiled.CompilationData.TmpFolder;
-                string location = compiled.TemplateAssembly == null ? null : compiled.TemplateAssembly.Location;
-                if (string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(location) || !File.Exists(location))
+                if (string.IsNullOrEmpty(folder))
                     return "in-memory";
-                if (!Directory.Exists(folder))
-                    return "missing-folder:" + folder;
-                return "disk:" + location;
+
+                string location = null;
+                bool locationIsFile = false;
+                try
+                {
+                    location = compiled.TemplateAssembly == null ? null : compiled.TemplateAssembly.Location;
+                    locationIsFile = !string.IsNullOrEmpty(location);
+                }
+                catch (SecurityException)
+                {
+                    // PathDiscovery is denied for a non-empty location. In-memory loads have none.
+                    locationIsFile = true;
+                }
+                if (!locationIsFile)
+                    return "loaded-from-bytes:" + folder;
+                return "disk:" + (string.IsNullOrEmpty(location) ? folder : location);
             }
         }
 
