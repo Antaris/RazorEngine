@@ -1255,7 +1255,8 @@ else {
         }
 
         /// <summary>
-        /// Debug off compiles without a temp folder, including when DisableTempFileLocking is set.
+        /// Debug off compiles without a temp folder when this domain is fully trusted.
+        /// A partially trusted domain keeps the file path. See PartialTrustCompilationTestFixture.
         /// </summary>
         [Test]
         public void RazorEngineService_CompilesInMemory_WhenNotDebugging()
@@ -1276,7 +1277,7 @@ else {
         }
 
         /// <summary>
-        /// The CodeDom compiler also stays in memory when Debug is off.
+        /// The CodeDom compiler also stays in memory when Debug is off and the domain is fully trusted.
         /// </summary>
         [Test]
         public void RazorEngineService_CodeDom_CompilesInMemory_WhenNotDebugging()

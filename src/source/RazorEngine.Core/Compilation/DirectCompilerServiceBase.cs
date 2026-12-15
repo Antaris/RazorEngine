@@ -85,7 +85,9 @@
                 .ToArray();
             var haveMscorlib = fileAssemblies.Any(a => a.Contains("mscorlib.dll"));
 
-            // Files exist only for Debug, so source and PDBs stay where a debugger can find them.
+            // In-memory CodeDom compilation loads via Assembly.Load(byte[]) inside the
+            // provider, which marks the assembly fully trusted. Use it only when
+            // UseInMemoryCompilation is true. Debug and partial trust stay on disk.
             bool inMemory = UseInMemoryCompilation;
             var @params = new CompilerParameters
             {
@@ -268,9 +270,11 @@
             else
             {
                 // Debug keeps the assembly on disk. DisableTempFileLocking loads the bytes so the
-                // file is not locked; RazorEngineService rejects that combination with Debug.
+                // file is not locked, but only in a fully trusted domain: Assembly.Load(byte[])
+                // would mark a sandboxed template fully trusted. RazorEngineService rejects
+                // that flag together with Debug.
                 var assemblyPath = compileResult.PathToAssembly;
-                if (DisableTempFileLocking)
+                if (DisableTempFileLocking && CurrentDomainIsFullyTrusted())
                     compileResult.CompiledAssembly = Assembly.Load(File.ReadAllBytes(assemblyPath));
                 else
                     compileResult.CompiledAssembly = Assembly.LoadFile(assemblyPath);

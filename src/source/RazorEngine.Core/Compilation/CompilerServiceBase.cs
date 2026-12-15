@@ -6,6 +6,7 @@
     using System.Diagnostics.Contracts;
     using System.IO;
     using System.Linq;
+    using System.Reflection;
 #if RAZOR4
     using Microsoft.AspNetCore.Razor;
     using Microsoft.AspNetCore.Razor.CodeGenerators;
@@ -109,19 +110,56 @@
         /// <summary>
         /// Gets or sets whether the compiler should load assemblies with Assembly.Load(byte[])
         /// to prevent files from being locked.
-        /// When <see cref="Debug"/> is false the assembly is compiled in memory, so this flag
-        /// does not select a file path. <see cref="RazorEngine.Templating.RazorEngineService"/>
-        /// still rejects combining it with <see cref="Debug"/>.
+        /// This flag does not select in-memory compilation. A fully trusted domain with
+        /// <see cref="Debug"/> false already compiles in memory.
+        /// <see cref="RazorEngine.Templating.RazorEngineService"/> still rejects combining it
+        /// with <see cref="Debug"/>. In a partially trusted domain the byte-array load is
+        /// refused even when this flag is set, because that load marks the assembly fully trusted.
         /// </summary>
         public bool DisableTempFileLocking { get; set; }
 
         /// <summary>
         /// True when the template assembly is emitted and loaded from memory.
-        /// <see cref="Debug"/> keeps source and PDBs on disk so a debugger can step into them.
+        /// That path is Assembly.Load(byte[]) (or the CodeDom in-memory compile, which does
+        /// the same). It marks the assembly fully trusted, so it is used only when
+        /// <see cref="Debug"/> is false and <see cref="AppDomain.IsFullyTrusted"/> is true.
+        /// <see cref="Debug"/> keeps source and PDBs on disk. A partially trusted domain, or a
+        /// trust query that itself is denied, keeps the on-disk load.
         /// </summary>
         protected bool UseInMemoryCompilation
         {
-            get { return !Debug; }
+            get { return ShouldCompileInMemory(Debug); }
+        }
+
+        /// <summary>
+        /// True when a template compiled with this debug flag may be loaded with
+        /// <see cref="Assembly.Load(byte[])"/>.
+        /// </summary>
+        /// <param name="debug">True when source and PDBs must stay on disk.</param>
+        internal static bool ShouldCompileInMemory(bool debug)
+        {
+            if (debug)
+                return false;
+            return CurrentDomainIsFullyTrusted();
+        }
+
+        /// <summary>
+        /// False when this domain's grant set is not unrestricted, or when reading
+        /// <see cref="AppDomain.IsFullyTrusted"/> is denied.
+        /// The property is the domain grant, not the call stack, so an earlier
+        /// permission assert does not make a sandbox look fully trusted.
+        /// On runtimes that do not enforce Code Access Security it returns true.
+        /// </summary>
+        internal static bool CurrentDomainIsFullyTrusted()
+        {
+            try
+            {
+                return AppDomain.CurrentDomain.IsFullyTrusted;
+            }
+            catch (SecurityException)
+            {
+                return false;
+            }
         }
 
         /// <summary>

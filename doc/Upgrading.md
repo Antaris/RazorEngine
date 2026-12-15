@@ -5,7 +5,7 @@
 
 `5.0.0` removes the Code Access Security sandbox. `IsolatedRazorEngineService` (including `IConfigCreator`, `LanguageEncodingConfigCreator`, `DefaultConfigCreator`, `SanboxHelper`, and every `Create` overload), `Engine.IsolatedRazor`, the obsolete `IsolatedTemplateService`, `IAppDomainFactory`, and `DefaultAppDomainFactory` are gone.
 
-Use `RazorEngineService` (or `Engine.Razor`) for templates you trust. Compilation writes a temp folder only when `Debug` is true. The old sandbox was not a security boundary. None of the Razor-based options, RazorEngine included, is safe for untrusted templates. See the README section "Alternatives and successors".
+Use `RazorEngineService` (or `Engine.Razor`) for templates you trust. Compilation writes a temp folder when `Debug` is true, and also when the AppDomain is not fully trusted (`5.0.1`). The old sandbox was not a security boundary. None of the Razor-based options, RazorEngine included, is safe for untrusted templates. See the README section "Alternatives and successors".
 
 The `4.6.0` packaging notes below still apply: one `net451` package, Razor 4.
 
