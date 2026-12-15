@@ -239,7 +239,7 @@ namespace Test.RazorEngine.Core.Roslyn
         }
 
         /// <summary>
-        /// Roslyn compiles from memory when Debug is off.
+        /// Roslyn compiles from memory when Debug is off and the domain is fully trusted.
         /// </summary>
         [Test]
         public void Roslyn_CompilesInMemory_WhenNotDebugging()

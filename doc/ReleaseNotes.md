@@ -1,7 +1,12 @@
-﻿### 5.0.0
+﻿### 5.0.1
+
+ * (BUGFIX) In-memory compilation (`Assembly.Load(byte[])`) runs only when `Debug` is false and the AppDomain is fully trusted. Otherwise the on-disk path is used (`LoadFrom` / `LoadFile`). `DisableTempFileLocking` does not re-enable a byte-array load in a partially trusted domain. Thanks Horacio Miranda (@piracio).
+ * (BUGFIX) `MarshalWrapper.GetResult` checks the call stack before any permission assert. Partial-trust callers cannot compile or invoke delegates through the wrapper. The unrestricted assert covers only the single allowed `MethodInfo.Invoke`. Full-trust callers keep the dynamic path and do not assert. Thanks Horacio Miranda (@piracio).
+
+### 5.0.0
 
  * (BREAKING) Removed `IsolatedRazorEngineService` and the Code Access Security sandbox. Also removed `Engine.IsolatedRazor`, the obsolete `IsolatedTemplateService`, `IAppDomainFactory`, and `DefaultAppDomainFactory`. CAS is not a security boundary. Do not render untrusted templates. See the README section "Alternatives and successors".
- * (BREAKING) Template assemblies compile in memory unless `Debug` is true. `Debug` is the only path that still writes a temp folder (source and PDBs).
+ * (BREAKING) Template assemblies compile in memory unless `Debug` is true. `5.0.1` limits that in-memory load to a fully trusted AppDomain. `Debug` still writes a temp folder (source and PDBs).
  * (BUGFIX) `UseCurrentAssembliesReferenceResolver` skips assemblies whose `Location` cannot be read, including in-memory assemblies and Azure Functions native helpers (#466).
  * (BUGFIX) `WatchingResolvePathTemplateManager` rename events no longer double the subdirectory when `IncludeSubdirectories` is set (#537).
  * (BUGFIX) Concurrent cache misses for the same template and normalised model type compile once. Gates are removed after the compile, and a failed compile is not cached (#606).

@@ -203,7 +203,8 @@ namespace RazorEngine.Roslyn.CSharp
 
             (new PermissionSet(PermissionState.Unrestricted)).Assert();
 
-            // Files exist only for Debug, so source and PDBs stay where a debugger can find them.
+            // Memory loads (Assembly.Load(byte[])) are fully trusted. Keep the file path
+            // when Debug is on, and when this domain is not fully trusted.
             bool inMemory = UseInMemoryCompilation;
             string tempDir = inMemory ? null : GetTemporaryDirectory();
             var sourceCodeFile = inMemory
@@ -282,8 +283,10 @@ namespace RazorEngine.Roslyn.CSharp
                         ? Assembly.Load(rawAssembly, rawPdb)
                         : Assembly.Load(rawAssembly);
                 }
-                else if (DisableTempFileLocking)
+                else if (DisableTempFileLocking && CurrentDomainIsFullyTrusted())
                 {
+                    // Byte-array loads are fully trusted. Partial-trust domains use LoadFrom
+                    // below even when this flag is set.
                     assemblyStream.Dispose();
                     pdbStream.Dispose();
                     assemblyStream = null;

@@ -11,7 +11,7 @@ This project is searching for new maintainers, so if you want to help write on g
 
 [![CI](https://github.com/Antaris/RazorEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/Antaris/RazorEngine/actions/workflows/ci.yml)
 
-## Breaking changes in 5.0.0
+## Breaking changes in 5.0
 
 `5.0.0` removes the Code Access Security sandbox. These public types and members are gone:
 
@@ -20,7 +20,17 @@ This project is searching for new maintainers, so if you want to help write on g
 * `IsolatedTemplateService` (the obsolete isolation API)
 * `IAppDomainFactory` and `DefaultAppDomainFactory`
 
-`RazorEngineService` and `Engine.Razor` remain for templates you trust. Compilation writes a temp folder only when `Debug` is true. The removed sandbox was not a security boundary.
+`RazorEngineService` and `Engine.Razor` remain for templates you trust. The removed sandbox was not a security boundary.
+
+When `Debug` is false and the current AppDomain is fully trusted, the template assembly is compiled in memory (`Assembly.Load(byte[])`) and no temp folder is kept. A partially trusted AppDomain falls back to the on-disk compile, and that assembly is loaded with `LoadFrom` or `LoadFile`. `5.0.0` used the in-memory load whenever `Debug` was false. `5.0.1` restored the full-trust check (`AppDomain.IsFullyTrusted`). `DisableTempFileLocking` does not turn the byte-array load back on in a partially trusted domain. `Debug` true still writes source and PDBs to a temp folder.
+
+net451 hosts that still enforce Code Access Security must not treat RazorEngine as a sandbox. The assembly is `AllowPartiallyTrustedCallers`. These entry points still matter there:
+
+* `MarshalWrapper.GetResult` asserts an unrestricted permission set only around one `MethodInfo.Invoke`, and only after a partial-trust caller has been refused for delegate and expression compilation (`Compile`, `CompileToMethod`, `CreateDelegate`, `DynamicInvoke`, and members of `System.Linq.Expressions` or `Delegate`). Full-trust callers do not assert.
+* `RazorDynamicObject.Create` is public. A partial-trust caller can still wrap an object. `GetResult` is what refuses turning that wrapper into a delegate.
+* `CompilationData.DeleteAll` asserts unrestricted and deletes the compilation temp folder. Its constructor is public.
+
+Compiler and loader paths (`CompileType`, `TypeLoader.CreateInstance`) still assert as well. None of this is a security boundary.
 
 ## Alternatives and successors
 
@@ -161,7 +171,7 @@ See [TemplateManager and Caching documentation](http://antaris.github.io/RazorEn
 
 ## Temporary files
 
-When `Debug` is false, RazorEngine compiles the template assembly in memory and does not leave a temp folder. When `Debug` is true, source and PDBs are written to a temp folder so a debugger can step into them. RazorEngine tries hard to delete those files, but this is not always possible.
+When `Debug` is false and the AppDomain is fully trusted, RazorEngine compiles the template assembly in memory and does not leave a temp folder. Partially trusted domains, and any host with `Debug` true, write a temp folder. `Debug` keeps source and PDBs so a debugger can step into them. RazorEngine tries hard to delete those files, but this is not always possible.
 This is especially true if you run RazorEngine from the default `AppDomain`.
 RazorEngine will warn you in this situation by writing to the stderr. 
 One way to switch into a new AppDomain is to use the following snippet:
@@ -199,10 +209,10 @@ For the following scenario:
 
  * Your templates are limited in number.
  * You fully trust your templates.
- * You don't need any kind of debugging support (`Debug` stays false, so nothing is written to a temp folder).
+ * You don't need any kind of debugging support (`Debug` stays false and the domain is fully trusted, so nothing is written to a temp folder).
  * Your templates do not change in runtime.
 
-`config.DisableTempFileLocking` no longer selects a file path. In-memory compilation already avoids locking files. `RazorEngineService` still rejects `Debug` together with `DisableTempFileLocking`.
+`config.DisableTempFileLocking` does not select in-memory compilation. In a fully trusted domain, `Debug` false already avoids locking files. In a partially trusted domain the assembly stays on disk even if the flag is set. `RazorEngineService` still rejects `Debug` together with `DisableTempFileLocking`.
 To remove the RazorEngine warnings you can additionally use `config.CachingProvider = new DefaultCachingProvider(t => {})`.
 
 See also https://github.com/Antaris/RazorEngine/issues/244 for more details.
